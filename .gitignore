@@ -1,0 +1,13 @@
+__pycache__/
+*.pyc
+*.egg-info/
+dist/
+build/
+.venv/
+node_modules/
+packages/sdk/agent_replay/static/*
+!packages/sdk/agent_replay/static/.gitkeep
+*.db
+*.db-wal
+*.db-shm
+.env
