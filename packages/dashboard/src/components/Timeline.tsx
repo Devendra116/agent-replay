@@ -38,10 +38,15 @@ export default function Timeline({ steps, selectedId, onSelect }: Props) {
             </div>
 
             <div className="min-w-0 flex-1">
-              <div className="flex items-baseline gap-2">
+              <div className="flex items-baseline gap-2 flex-wrap">
                 <span className="text-xs font-mono text-zinc-400">
                   step {step.step ?? "?"}
                 </span>
+                {step.node_name && step.node_name !== "fork" && (
+                  <span className="text-xs px-1.5 py-0.5 rounded bg-zinc-700 text-zinc-200">
+                    {step.node_name}
+                  </span>
+                )}
                 <span className="text-xs px-1.5 py-0.5 rounded bg-zinc-800 text-zinc-300">
                   {step.source ?? "unknown"}
                 </span>

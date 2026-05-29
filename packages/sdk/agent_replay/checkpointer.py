@@ -425,6 +425,7 @@ class ReplayCheckpointer(BaseCheckpointSaver[int]):
                 "DELETE FROM forks WHERE source_thread_id = ? OR target_thread_id = ?",
                 (thread_id, thread_id),
             )
+            cur.execute("DELETE FROM thread_labels WHERE thread_id = ?", (thread_id,))
 
     async def adelete_thread(self, thread_id: str) -> None:
         return self.delete_thread(thread_id)

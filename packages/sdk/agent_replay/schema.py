@@ -5,7 +5,7 @@ from __future__ import annotations
 import sqlite3
 from pathlib import Path
 
-SCHEMA_VERSION = 1
+SCHEMA_VERSION = 2
 
 _DDL = """\
 PRAGMA journal_mode=WAL;
@@ -63,6 +63,11 @@ CREATE TABLE IF NOT EXISTS events (
     timestamp       TEXT    NOT NULL
 );
 
+CREATE TABLE IF NOT EXISTS thread_labels (
+    thread_id       TEXT PRIMARY KEY,
+    display_name    TEXT NOT NULL
+);
+
 CREATE TABLE IF NOT EXISTS schema_version (
     version INTEGER NOT NULL
 );
@@ -97,7 +102,12 @@ def _ensure_schema(conn: sqlite3.Connection) -> None:
         _migrate(conn, current)
 
 
-def _migrate(conn: sqlite3.Connection, from_version: int) -> None:  # noqa: ARG001
-    """Run incremental migrations. Currently a no-op for v1."""
+def _migrate(conn: sqlite3.Connection, from_version: int) -> None:
+    """Run incremental migrations."""
+    if from_version < 2:
+        conn.execute(
+            "CREATE TABLE IF NOT EXISTS thread_labels ("
+            "thread_id TEXT PRIMARY KEY, display_name TEXT NOT NULL)"
+        )
     conn.execute("UPDATE schema_version SET version = ?", (SCHEMA_VERSION,))
     conn.commit()

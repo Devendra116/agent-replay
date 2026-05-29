@@ -25,6 +25,7 @@ from pydantic import BaseModel
 
 from agent_replay.diff import StateDiffEngine
 from agent_replay.fork import ForkManager
+from agent_replay.labels import get_all_labels, get_label, set_label
 from agent_replay.schema import get_connection
 
 _STATIC_DIR = Path(__file__).parent / "static"
@@ -34,10 +35,18 @@ _serde = JsonPlusSerializer()
 class ForkRequest(BaseModel):
     checkpoint_id: str
     new_thread_id: str | None = None
+    display_name: str | None = None
+    instruction: str | None = None
+    run: bool = False
 
 
 class RunRequest(BaseModel):
     input: dict[str, Any] | None = None
+    instruction: str | None = None
+
+
+class LabelRequest(BaseModel):
+    display_name: str
 
 
 def _safe_json(obj: Any) -> Any:
@@ -95,6 +104,58 @@ def create_app(
     fork_mgr = ForkManager(db_path, conn=conn)
     _graph = graph
 
+    def _checkpoint_count(thread_id: str) -> int:
+        cur = conn.cursor()
+        try:
+            cur.execute(
+                "SELECT COUNT(*) as cnt FROM checkpoints WHERE thread_id = ?",
+                (thread_id,),
+            )
+            return int(cur.fetchone()["cnt"])
+        finally:
+            cur.close()
+
+    def _resolve_run_input(req: RunRequest | None) -> dict[str, Any] | None:
+        if req is None:
+            return None
+        if req.instruction and req.instruction.strip():
+            return {"messages": [("user", req.instruction.strip())]}
+        return req.input
+
+    def _thread_row(tid: str, labels: dict[str, str], fork_targets: set[str]) -> dict[str, Any]:
+        cur = conn.cursor()
+        try:
+            cur.execute(
+                "SELECT COUNT(*) as cnt FROM checkpoints WHERE thread_id = ?",
+                (tid,),
+            )
+            cnt = cur.fetchone()["cnt"]
+            cur.execute(
+                "SELECT checkpoint_id FROM checkpoints "
+                "WHERE thread_id = ? ORDER BY checkpoint_id DESC LIMIT 1",
+                (tid,),
+            )
+            latest = cur.fetchone()
+            cur.execute(
+                "SELECT metadata FROM checkpoints "
+                "WHERE thread_id = ? ORDER BY checkpoint_id DESC LIMIT 1",
+                (tid,),
+            )
+            meta_row = cur.fetchone()
+            meta = json.loads(meta_row["metadata"]) if meta_row else {}
+        finally:
+            cur.close()
+
+        return {
+            "thread_id": tid,
+            "display_name": labels.get(tid),
+            "is_fork": tid in fork_targets,
+            "checkpoint_count": cnt,
+            "latest_checkpoint_id": latest["checkpoint_id"] if latest else None,
+            "latest_step": meta.get("step"),
+            "latest_source": meta.get("source"),
+        }
+
     # ------------------------------------------------------------------ #
     # API routes
     # ------------------------------------------------------------------ #
@@ -114,39 +175,40 @@ def create_app(
         finally:
             cur.close()
 
-        result = []
-        for tid in threads:
-            cur = conn.cursor()
-            try:
-                cur.execute(
-                    "SELECT COUNT(*) as cnt FROM checkpoints WHERE thread_id = ?",
-                    (tid,),
-                )
-                cnt = cur.fetchone()["cnt"]
-                cur.execute(
-                    "SELECT checkpoint_id FROM checkpoints "
-                    "WHERE thread_id = ? ORDER BY checkpoint_id DESC LIMIT 1",
-                    (tid,),
-                )
-                latest = cur.fetchone()
-                cur.execute(
-                    "SELECT metadata FROM checkpoints "
-                    "WHERE thread_id = ? ORDER BY checkpoint_id DESC LIMIT 1",
-                    (tid,),
-                )
-                meta_row = cur.fetchone()
-                meta = json.loads(meta_row["metadata"]) if meta_row else {}
-            finally:
-                cur.close()
+        labels = get_all_labels(conn)
+        fork_targets = fork_mgr.get_fork_targets()
+        return [_thread_row(tid, labels, fork_targets) for tid in threads]
 
-            result.append({
-                "thread_id": tid,
-                "checkpoint_count": cnt,
-                "latest_checkpoint_id": latest["checkpoint_id"] if latest else None,
-                "latest_step": meta.get("step"),
-                "latest_source": meta.get("source"),
+    @app.get("/api/forks")
+    def list_all_forks():
+        labels = get_all_labels(conn)
+        forks = fork_mgr.list_all_forks()
+        enriched = []
+        for f in forks:
+            enriched.append({
+                **f,
+                "source_display_name": labels.get(f["source_thread_id"]),
+                "target_display_name": labels.get(f["target_thread_id"]),
             })
-        return result
+        return enriched
+
+    @app.patch("/api/threads/{thread_id}/label")
+    def rename_thread(thread_id: str, req: LabelRequest):
+        cur = conn.cursor()
+        try:
+            cur.execute(
+                "SELECT 1 FROM checkpoints WHERE thread_id = ? LIMIT 1",
+                (thread_id,),
+            )
+            if cur.fetchone() is None:
+                raise HTTPException(404, f"Thread {thread_id} not found")
+        finally:
+            cur.close()
+        try:
+            set_label(conn, thread_id, req.display_name)
+        except ValueError as exc:
+            raise HTTPException(400, str(exc)) from exc
+        return {"thread_id": thread_id, "display_name": req.display_name.strip()}
 
     @app.get("/api/threads/{thread_id}/steps")
     def list_steps(thread_id: str):
@@ -237,9 +299,54 @@ def create_app(
                 checkpoint_id=req.checkpoint_id,
                 new_thread_id=req.new_thread_id,
             )
-            return {"config": config}
         except ValueError as exc:
             raise HTTPException(404, str(exc)) from exc
+
+        new_tid = config["configurable"]["thread_id"]
+        if req.display_name:
+            set_label(conn, new_tid, req.display_name)
+
+        payload: dict[str, Any] = {
+            "config": config,
+            "thread_id": new_tid,
+            "display_name": get_label(conn, new_tid),
+        }
+
+        if req.run:
+            if _graph is None:
+                raise HTTPException(
+                    501,
+                    "Run after fork requires a graph. "
+                    "Use agent-replay dev --graph module:factory.",
+                )
+            input_data = _resolve_run_input(req)
+            count_before = _checkpoint_count(new_tid)
+            try:
+                result = _graph.invoke(input_data, config)
+            except Exception as exc:
+                raise HTTPException(
+                    500, f"Graph execution failed: {exc}"
+                ) from exc
+            count_after = _checkpoint_count(new_tid)
+            if count_after <= count_before and not input_data:
+                payload["run"] = {
+                    "status": "no_op",
+                    "checkpoints_before": count_before,
+                    "checkpoints_after": count_after,
+                    "message": (
+                        "Agent was already finished at this step. "
+                        "Fork again from an earlier step, or use an instruction."
+                    ),
+                }
+            else:
+                payload["run"] = {
+                    "status": "completed",
+                    "checkpoints_before": count_before,
+                    "checkpoints_after": count_after,
+                    "result": _safe_json(result),
+                }
+
+        return payload
 
     @app.get("/api/threads/{thread_id}/forks")
     def list_forks(thread_id: str):
@@ -281,20 +388,36 @@ def create_app(
             }
         }
 
+        input_data = _resolve_run_input(req)
+        count_before = _checkpoint_count(thread_id)
         try:
-            result = _graph.invoke(
-                req.input if req else None,
-                config,
-            )
-            return {
-                "thread_id": thread_id,
-                "status": "completed",
-                "result": _safe_json(result),
-            }
+            result = _graph.invoke(input_data, config)
         except Exception as exc:
             raise HTTPException(
                 500, f"Graph execution failed: {exc}"
             ) from exc
+        count_after = _checkpoint_count(thread_id)
+
+        if count_after <= count_before and not input_data:
+            return {
+                "thread_id": thread_id,
+                "status": "no_op",
+                "checkpoints_before": count_before,
+                "checkpoints_after": count_after,
+                "message": (
+                    "Nothing new was recorded — the agent already finished here. "
+                    "Use Run with an instruction (e.g. 'try again, only Tokyo'), "
+                    "or fork from an earlier step before the final answer."
+                ),
+            }
+
+        return {
+            "thread_id": thread_id,
+            "status": "completed",
+            "checkpoints_before": count_before,
+            "checkpoints_after": count_after,
+            "result": _safe_json(result),
+        }
 
     # ------------------------------------------------------------------ #
     # Static dashboard files

@@ -153,3 +153,26 @@ class ForkManager:
                 return [dict(r) for r in cur.fetchall()]
             finally:
                 cur.close()
+
+    def list_all_forks(self) -> list[dict[str, Any]]:
+        """Return every fork record in the database."""
+        with self._lock:
+            cur = self._conn.cursor()
+            try:
+                cur.execute(
+                    "SELECT fork_id, source_thread_id, source_checkpoint_id, "
+                    "target_thread_id, created_at FROM forks ORDER BY created_at"
+                )
+                return [dict(r) for r in cur.fetchall()]
+            finally:
+                cur.close()
+
+    def get_fork_targets(self) -> set[str]:
+        """Thread IDs that were created as fork targets."""
+        with self._lock:
+            cur = self._conn.cursor()
+            try:
+                cur.execute("SELECT DISTINCT target_thread_id FROM forks")
+                return {row["target_thread_id"] for row in cur.fetchall()}
+            finally:
+                cur.close()

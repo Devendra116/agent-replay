@@ -24,7 +24,16 @@ export function useSteps(threadId: string | null) {
     api.listSteps(threadId).then(setSteps).finally(() => setLoading(false));
   }, [threadId]);
 
-  useEffect(() => { refresh(); }, [refresh]);
+  useEffect(() => {
+    if (!threadId) {
+      setSteps([]);
+      return;
+    }
+    setSteps([]);
+    setLoading(true);
+    api.listSteps(threadId).then(setSteps).finally(() => setLoading(false));
+  }, [threadId]);
+
   return { steps, loading, refresh };
 }
 
@@ -76,4 +85,17 @@ export function useCapabilities() {
   }, []);
 
   return capabilities;
+}
+
+export function useAllForks() {
+  const [forks, setForks] = useState<Fork[]>([]);
+  const [loading, setLoading] = useState(true);
+
+  const refresh = useCallback(() => {
+    setLoading(true);
+    api.listAllForks().then(setForks).finally(() => setLoading(false));
+  }, []);
+
+  useEffect(() => { refresh(); }, [refresh]);
+  return { forks, loading, refresh };
 }

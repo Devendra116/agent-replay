@@ -75,7 +75,10 @@ serve(db="replay.db", graph=graph)
 
 Now in the dashboard you can:
 - **Run** — re-execute the selected thread from its latest checkpoint
+- **Fork with instruction** — branch from a step and steer the agent with a new message
 - **Fork & Run** — fork from the selected step *and* immediately run the new branch
+- **Rename** runs/forks in the sidebar for clearer labels
+- **Runs** and **Forks** are listed in separate panels (forks are always separate `thread_id`s in the DB)
 
 ## Fork programmatically
 
