@@ -104,26 +104,35 @@ export default function ReplayPanel({
         <h4 className="text-[12px] font-semibold text-[var(--text-secondary)] mb-2 flex items-center gap-1.5">
           <span className="text-[var(--fork)]">▶</span> Replay & Test
         </h4>
-        <p className="text-[11px] text-[var(--text-faint)] mb-3 leading-relaxed">
-          Re-execute this thread using recorded LLM/tool responses to verify behavior.
-        </p>
-        <div className="flex gap-2">
-          <button
-            type="button"
-            disabled={replaying}
-            onClick={() => handleReplay("deterministic")}
-            className="btn-ghost flex-1 text-[11px] border border-[var(--border)]"
-          >
-            {replaying ? "…" : "Deterministic"}
-          </button>
-          <button
-            type="button"
-            disabled={replaying}
-            onClick={() => handleReplay("regression")}
-            className="btn-ghost flex-1 text-[11px] border border-[var(--border)]"
-          >
-            {replaying ? "…" : "Regression"}
-          </button>
+        <div className="space-y-2">
+          <div className="flex items-start gap-2">
+            <button
+              type="button"
+              disabled={replaying}
+              onClick={() => handleReplay("deterministic")}
+              className="btn-ghost shrink-0 text-[11px] border border-[var(--border)] px-3"
+            >
+              {replaying ? "…" : "Deterministic"}
+            </button>
+            <p className="text-[10px] text-[var(--text-faint)] leading-relaxed pt-0.5">
+              Fake LLM + Fake tools. Tests if your graph routing logic changed.
+              No API calls.
+            </p>
+          </div>
+          <div className="flex items-start gap-2">
+            <button
+              type="button"
+              disabled={replaying || !runEnabled}
+              onClick={() => handleReplay("regression")}
+              className="btn-ghost shrink-0 text-[11px] border border-[var(--border)] px-3"
+            >
+              {replaying ? "…" : "Regression"}
+            </button>
+            <p className="text-[10px] text-[var(--text-faint)] leading-relaxed pt-0.5">
+              Real LLM + Fake tools. Tests if a model/prompt change affects tool routing.
+              Makes live API calls.
+            </p>
+          </div>
         </div>
       </div>
 
@@ -176,11 +185,23 @@ export default function ReplayPanel({
                       Step {s.step_index}{s.node_name ? ` (${s.node_name})` : ""}
                     </div>
                     <ul className="mt-1 space-y-0.5">
-                      {s.differences.map((d, i) => (
-                        <li key={i} className="text-[10px] text-yellow-200/60 font-mono">
-                          • {d}
-                        </li>
-                      ))}
+                      {s.differences.map((d, i) => {
+                        const isRouting = d.startsWith("[routing]");
+                        const isContent = d.startsWith("[content]");
+                        const isArgs = d.startsWith("[args]");
+                        const tagColor = isRouting
+                          ? "text-red-400"
+                          : isContent
+                            ? "text-blue-400"
+                            : isArgs
+                              ? "text-amber-400"
+                              : "text-yellow-200/60";
+                        return (
+                          <li key={i} className={`text-[10px] font-mono ${tagColor}`}>
+                            • {d}
+                          </li>
+                        );
+                      })}
                     </ul>
                   </div>
                 ))}

@@ -6,6 +6,18 @@ Provides:
 - ``ReplayRunner``: Orchestrates replay in multiple modes.
 - ``DivergenceReport``: Compares replayed vs recorded execution.
 
+Modes:
+
+**Deterministic**: Fake LLM + Fake tools.  Verifies that the graph's
+routing logic produces identical checkpoints when given the exact same
+LLM and tool outputs.  Zero API calls, fast, free.
+
+**Regression**: Real LLM + Fake tools.  Sends the original messages to
+your *current* LLM (model, prompt, temperature) but returns recorded
+tool outputs.  Detects whether model/prompt changes cause the agent to
+take a different execution path (call different tools, different args,
+different step count).
+
 Usage::
 
     from agent_replay.replay import ReplayRunner
@@ -15,7 +27,7 @@ Usage::
     # Deterministic replay (same responses)
     report = runner.replay("test-1", mode="deterministic")
 
-    # Regression test (current code, recorded LLM/tool responses)
+    # Regression test (current LLM, recorded tool responses)
     report = runner.replay("test-1", mode="regression")
 """
 
@@ -23,9 +35,10 @@ from __future__ import annotations
 
 import json
 import sqlite3
+import time
 from collections import defaultdict
 from dataclasses import dataclass, field
-from typing import Annotated, Any, Iterator, Sequence
+from typing import Annotated, Any, Sequence
 
 from langchain_core.callbacks import CallbackManagerForLLMRun
 from langchain_core.language_models.chat_models import BaseChatModel
@@ -94,10 +107,8 @@ def load_recorded_io(
 # ---------------------------------------------------------------------------
 
 class ReplayLLM(BaseChatModel):
-    """A chat model that returns pre-recorded LLM responses instead of calling an API.
-
-    Feed it the ``llm_response`` entries from ``recorded_io`` and it will
-    return them in order on each ``_generate`` call.
+    """A chat model that returns pre-recorded LLM responses instead of
+    calling an API.  Used in deterministic mode.
     """
 
     responses: list[dict[str, Any]] = []
@@ -161,11 +172,7 @@ def _dict_to_ai_message(d: dict[str, Any]) -> AIMessage:
 # ---------------------------------------------------------------------------
 
 class ReplayToolkit:
-    """Provides fake tool functions that return recorded outputs.
-
-    Call ``get_tool(name)`` to get a callable that returns the next
-    recorded output for that tool name.
-    """
+    """Provides fake tool functions that return recorded outputs."""
 
     def __init__(self, tool_responses: list[dict[str, Any]]) -> None:
         self._responses_by_tool: dict[str, list[str]] = defaultdict(list)
@@ -246,10 +253,8 @@ class ReplayRunner:
     """Orchestrates replay execution in different modes.
 
     Modes:
-    - ``deterministic``: Re-run graph with ReplayLLM + ReplayToolkit.
-      Verifies output matches recorded checkpoints.
-    - ``regression``: Re-run with current code but recorded LLM/tool
-      responses. Detects where code changes cause different behavior.
+    - ``deterministic``: Fake LLM + Fake tools → verify graph routing.
+    - ``regression``: Real LLM + Fake tools → detect LLM behavior changes.
     """
 
     def __init__(
@@ -261,6 +266,10 @@ class ReplayRunner:
         self.db_path = db_path
         self.graph = graph
         self._conn = conn or get_connection(db_path)
+
+    # ------------------------------------------------------------------ #
+    # Internal helpers
+    # ------------------------------------------------------------------ #
 
     def _load_checkpoints(self, thread_id: str) -> list[dict[str, Any]]:
         """Load checkpoint states for comparison."""
@@ -298,36 +307,15 @@ class ReplayRunner:
             })
         return results
 
-    def replay(
-        self,
-        thread_id: str,
-        mode: str = "deterministic",
-    ) -> DivergenceReport:
-        """Run a replay and return a divergence report.
+    def _collect_tool_data(
+        self, recorded_io: list[RecordedCall],
+    ) -> tuple[list[dict], list[dict]]:
+        """Extract tool request metadata and tool response data from recorded I/O.
 
-        Args:
-            thread_id: The recorded thread to replay.
-            mode: "deterministic" or "regression".
+        Returns (tool_requests, tool_responses).
         """
-        recorded_io = load_recorded_io(self._conn, thread_id)
-        if not recorded_io:
-            return DivergenceReport(
-                thread_id=thread_id, mode=mode,
-                total_steps=0, matched_steps=0, diverged_steps=0,
-                error="No recorded I/O found. Re-run the agent with the enhanced callback handler.",
-            )
-
-        recorded_checkpoints = self._load_checkpoints(thread_id)
-        if not recorded_checkpoints:
-            return DivergenceReport(
-                thread_id=thread_id, mode=mode,
-                total_steps=0, matched_steps=0, diverged_steps=0,
-                error="No checkpoints found for this thread.",
-            )
-
-        llm_responses = [r.data for r in recorded_io if r.call_type == "llm_response"]
         tool_requests = [r.data for r in recorded_io if r.call_type == "tool_request"]
-        tool_responses = []
+        tool_responses: list[dict[str, Any]] = []
         for r in recorded_io:
             if r.call_type == "tool_response":
                 matching_req = next(
@@ -342,22 +330,21 @@ class ReplayRunner:
                     "tool": tool_name,
                     "output": r.data.get("output", ""),
                 })
+        return tool_requests, tool_responses
 
-        replay_llm = ReplayLLM(responses=llm_responses)
-        replay_toolkit = ReplayToolkit(tool_responses)
-
-        from langgraph.graph import StateGraph
-        from langgraph.prebuilt import ToolNode
+    def _build_replay_tools(
+        self, tool_requests: list[dict], replay_toolkit: ReplayToolkit,
+    ) -> list[Any]:
+        """Create LangChain tool stubs backed by ReplayToolkit."""
         from langchain_core.tools import tool as tool_decorator
 
         replay_tools = []
-        seen_tools = set()
+        seen_tools: set[str] = set()
         for req in tool_requests:
             name = req.get("tool", "unknown")
             if name not in seen_tools:
                 seen_tools.add(name)
                 fn = replay_toolkit.make_tool_func(name)
-
                 bound_fn = fn
                 tool_desc = f"Replay stub for {name}"
 
@@ -367,92 +354,203 @@ class ReplayRunner:
                     return _bound(**kwargs)
                 _tool_stub.name = name
                 replay_tools.append(_tool_stub)
+        return replay_tools
 
-        bound_llm = replay_llm.bind_tools(replay_tools) if replay_tools else replay_llm
-
-        graph_schema = self.graph.get_graph()
-        nodes = list(graph_schema.nodes.keys())
-        has_tools_node = "tools" in nodes
-        has_model_node = "model" in nodes
-
-        if not has_model_node:
-            return DivergenceReport(
-                thread_id=thread_id, mode=mode,
-                total_steps=0, matched_steps=0, diverged_steps=0,
-                error=f"Cannot build replay graph: expected 'model' node, found {nodes}",
-            )
-
-        state_schema = type(recorded_checkpoints[0]["channel_values"].get("messages", [])) if recorded_checkpoints else list
-
+    def _build_replay_graph(
+        self,
+        model_fn: Any,
+        replay_tools: list[Any],
+        has_tools_node: bool,
+    ) -> Any:
+        """Build a LangGraph StateGraph wired to the given model and tools."""
+        from langgraph.graph import StateGraph
+        from langgraph.prebuilt import ToolNode
         from agent_replay.checkpointer import ReplayCheckpointer
+
         replay_checkpointer = ReplayCheckpointer(db_path=self.db_path)
 
-        def replay_call_model(state: dict) -> dict:
-            return {"messages": [bound_llm.invoke(state["messages"])]}
-
-        def replay_should_continue(state: dict) -> str:
+        def should_continue(state: dict) -> str:
             last = state["messages"][-1]
             if hasattr(last, "tool_calls") and last.tool_calls:
                 return "tools"
             return "__end__"
 
-        original_state_type = None
-        for node_data in graph_schema.nodes.values():
-            if hasattr(node_data, "data") and hasattr(node_data.data, "__annotations__"):
-                original_state_type = node_data.data
-                break
-
         builder = StateGraph(_ReplayState)
-        builder.add_node("model", replay_call_model)
+        builder.add_node("model", model_fn)
         if has_tools_node and replay_tools:
             tool_node = ToolNode(replay_tools)
             builder.add_node("tools", tool_node)
             builder.add_edge("__start__", "model")
             builder.add_conditional_edges(
-                "model", replay_should_continue,
+                "model", should_continue,
                 {"tools": "tools", "__end__": "__end__"},
             )
             builder.add_edge("tools", "model")
         else:
             builder.add_edge("__start__", "model")
 
-        replay_graph = builder.compile(checkpointer=replay_checkpointer)
+        return builder.compile(checkpointer=replay_checkpointer)
 
-        initial_messages = []
+    def _get_initial_messages(
+        self, recorded_checkpoints: list[dict[str, Any]],
+    ) -> list[Any]:
+        """Extract the initial user message(s) from the first checkpoint."""
         for cp in recorded_checkpoints:
             msgs = cp["channel_values"].get("messages", [])
             if msgs:
-                initial_messages = msgs
-                break
+                return msgs
+        return []
 
-        import time
+    def _extract_model_runnable(self) -> Any | None:
+        """Extract the model node's callable from the compiled graph.
+
+        Returns the ``bound`` Runnable of the model PregelNode, which wraps
+        the user's original ``call_model`` function.  Returns None if the
+        model node cannot be found.
+        """
+        for name in ("model", "agent", "chatbot"):
+            node = self.graph.nodes.get(name)
+            if node is None:
+                continue
+            bound = getattr(node, "bound", None)
+            if bound is not None and hasattr(bound, "invoke"):
+                return bound
+        return None
+
+    def _error_report(
+        self, thread_id: str, mode: str, total: int, error: str,
+    ) -> DivergenceReport:
+        return DivergenceReport(
+            thread_id=thread_id, mode=mode,
+            total_steps=total, matched_steps=0, diverged_steps=0,
+            error=error,
+        )
+
+    # ------------------------------------------------------------------ #
+    # Public API
+    # ------------------------------------------------------------------ #
+
+    def replay(
+        self,
+        thread_id: str,
+        mode: str = "deterministic",
+    ) -> DivergenceReport:
+        """Run a replay and return a divergence report.
+
+        Args:
+            thread_id: The recorded thread to replay.
+            mode: ``"deterministic"`` or ``"regression"``.
+        """
+        # -- Load recorded data ----------------------------------------
+        recorded_io = load_recorded_io(self._conn, thread_id)
+        if not recorded_io:
+            return self._error_report(thread_id, mode, 0,
+                "No recorded I/O found. Re-run the agent with "
+                "ReplayCallbackHandler to record LLM/tool interactions.")
+
+        recorded_checkpoints = self._load_checkpoints(thread_id)
+        if not recorded_checkpoints:
+            return self._error_report(thread_id, mode, 0,
+                "No checkpoints found for this thread.")
+
+        # -- Validate graph structure ----------------------------------
+        graph_schema = self.graph.get_graph()
+        nodes = list(graph_schema.nodes.keys())
+        has_tools_node = "tools" in nodes
+        has_model_node = "model" in nodes
+
+        if not has_model_node:
+            return self._error_report(thread_id, mode, 0,
+                f"Cannot build replay graph: expected 'model' node, "
+                f"found {nodes}")
+
+        # -- Build tool stubs (shared by both modes) -------------------
+        tool_requests, tool_responses = self._collect_tool_data(recorded_io)
+        replay_toolkit = ReplayToolkit(tool_responses)
+        replay_tools = self._build_replay_tools(tool_requests, replay_toolkit)
+
+        # -- Build model function (mode-specific) ----------------------
+        if mode == "regression":
+            model_fn, err = self._build_regression_model()
+            if err:
+                return self._error_report(
+                    thread_id, mode, len(recorded_checkpoints), err)
+        else:
+            llm_responses = [
+                r.data for r in recorded_io if r.call_type == "llm_response"
+            ]
+            model_fn = self._build_deterministic_model(
+                llm_responses, replay_tools)
+
+        # -- Build graph and execute -----------------------------------
+        replay_graph = self._build_replay_graph(
+            model_fn, replay_tools, has_tools_node)
+
+        initial_messages = self._get_initial_messages(recorded_checkpoints)
         replay_thread_id = f"{thread_id}-replay-{mode}-{int(time.time())}"
 
         try:
-            replay_result = replay_graph.invoke(
+            replay_graph.invoke(
                 {"messages": initial_messages},
                 {"configurable": {"thread_id": replay_thread_id}},
             )
         except ReplayExhausted as exc:
-            return DivergenceReport(
-                thread_id=thread_id, mode=mode,
-                total_steps=len(recorded_checkpoints),
-                matched_steps=0, diverged_steps=0,
-                error=f"Replay exhausted recorded data: {exc}",
-            )
+            return self._error_report(
+                thread_id, mode, len(recorded_checkpoints),
+                f"Replay exhausted recorded data: {exc}")
         except Exception as exc:
-            return DivergenceReport(
-                thread_id=thread_id, mode=mode,
-                total_steps=len(recorded_checkpoints),
-                matched_steps=0, diverged_steps=0,
-                error=f"Replay failed: {exc}",
+            return self._error_report(
+                thread_id, mode, len(recorded_checkpoints),
+                f"Replay failed: {exc}")
+
+        # -- Compare ---------------------------------------------------
+        replay_checkpoints = self._load_checkpoints(replay_thread_id)
+        return self._compare(
+            thread_id, mode, recorded_checkpoints, replay_checkpoints)
+
+    # ------------------------------------------------------------------ #
+    # Mode-specific model builders
+    # ------------------------------------------------------------------ #
+
+    def _build_deterministic_model(
+        self,
+        llm_responses: list[dict[str, Any]],
+        replay_tools: list[Any],
+    ) -> Any:
+        """Build a model function that returns recorded LLM responses."""
+        replay_llm = ReplayLLM(responses=llm_responses)
+        bound_llm = (
+            replay_llm.bind_tools(replay_tools)
+            if replay_tools else replay_llm
+        )
+
+        def deterministic_model(state: dict) -> dict:
+            return {"messages": [bound_llm.invoke(state["messages"])]}
+
+        return deterministic_model
+
+    def _build_regression_model(self) -> tuple[Any | None, str | None]:
+        """Extract the real model from the compiled graph.
+
+        Returns ``(model_fn, None)`` on success, or ``(None, error_msg)``
+        on failure.
+        """
+        model_runnable = self._extract_model_runnable()
+        if model_runnable is None:
+            return None, (
+                "Cannot extract model node from graph for regression replay. "
+                "Ensure your graph has a node named 'model', 'agent', or "
+                "'chatbot'."
             )
 
-        replay_checkpoints = self._load_checkpoints(replay_thread_id)
+        def regression_model(state: dict) -> dict:
+            return model_runnable.invoke(state)
 
-        return self._compare(
-            thread_id, mode, recorded_checkpoints, replay_checkpoints,
-        )
+        return regression_model, None
+
+    # ------------------------------------------------------------------ #
+    # Comparison
+    # ------------------------------------------------------------------ #
 
     def _compare(
         self,
@@ -462,7 +560,6 @@ class ReplayRunner:
         replayed: list[dict[str, Any]],
     ) -> DivergenceReport:
         """Compare original and replayed checkpoint sequences."""
-        # Skip the first checkpoint (input) -- compare from step 1 onward
         orig_steps = original[1:] if len(original) > 1 else original
         replay_steps = replayed[1:] if len(replayed) > 1 else replayed
 
@@ -474,9 +571,13 @@ class ReplayRunner:
             if i >= len(orig_steps):
                 steps.append(StepComparison(
                     step_index=i,
-                    node_name=replay_steps[i].get("node_name") if i < len(replay_steps) else None,
+                    node_name=(replay_steps[i].get("node_name")
+                               if i < len(replay_steps) else None),
                     matched=False,
-                    differences=[f"Extra replay step (original had {len(orig_steps)} steps)"],
+                    differences=[
+                        f"Extra replay step (original had "
+                        f"{len(orig_steps)} steps)"
+                    ],
                 ))
                 continue
 
@@ -485,14 +586,17 @@ class ReplayRunner:
                     step_index=i,
                     node_name=orig_steps[i].get("node_name"),
                     matched=False,
-                    differences=[f"Missing replay step (replay had {len(replay_steps)} steps)"],
+                    differences=[
+                        f"Missing replay step (replay had "
+                        f"{len(replay_steps)} steps)"
+                    ],
                 ))
                 continue
 
             orig_cv = orig_steps[i]["channel_values"]
             replay_cv = replay_steps[i]["channel_values"]
 
-            diffs = self._diff_channel_values(orig_cv, replay_cv)
+            diffs = self._diff_channel_values(orig_cv, replay_cv, mode)
             is_match = len(diffs) == 0
 
             if is_match:
@@ -518,16 +622,24 @@ class ReplayRunner:
         self,
         original: dict[str, Any],
         replayed: dict[str, Any],
+        mode: str = "deterministic",
     ) -> list[str]:
-        """Compare two channel_values dicts, return list of differences."""
-        diffs = []
+        """Compare two channel_values dicts, return list of differences.
+
+        In regression mode, AI text content differences are tagged
+        ``[content]`` (expected) while routing differences are tagged
+        ``[routing]`` (significant).
+        """
+        diffs: list[str] = []
 
         orig_msgs = original.get("messages", [])
         replay_msgs = replayed.get("messages", [])
 
         if len(orig_msgs) != len(replay_msgs):
+            tag = "[routing] " if mode == "regression" else ""
             diffs.append(
-                f"Message count: {len(orig_msgs)} vs {len(replay_msgs)}"
+                f"{tag}Message count: "
+                f"{len(orig_msgs)} vs {len(replay_msgs)}"
             )
             return diffs
 
@@ -538,35 +650,49 @@ class ReplayRunner:
             replay_type = _msg_type(rm)
 
             if orig_type != replay_type:
-                diffs.append(f"Message {j} type: {orig_type} vs {replay_type}")
+                tag = "[routing] " if mode == "regression" else ""
+                diffs.append(
+                    f"{tag}Message {j} type: "
+                    f"{orig_type} vs {replay_type}"
+                )
 
             if orig_type == "ai":
                 orig_tc = _msg_tool_calls(om)
                 replay_tc = _msg_tool_calls(rm)
+
                 if len(orig_tc) != len(replay_tc):
+                    tag = "[routing] " if mode == "regression" else ""
                     diffs.append(
-                        f"Message {j} tool_calls count: {len(orig_tc)} vs {len(replay_tc)}"
+                        f"{tag}Message {j} tool_calls count: "
+                        f"{len(orig_tc)} vs {len(replay_tc)}"
                     )
                 elif orig_tc != replay_tc:
                     for k, (otc, rtc) in enumerate(zip(orig_tc, replay_tc)):
                         if otc.get("name") != rtc.get("name"):
+                            tag = "[routing] " if mode == "regression" else ""
                             diffs.append(
-                                f"Message {j} tool_call {k} name: "
+                                f"{tag}Message {j} tool_call {k} name: "
                                 f"{otc.get('name')} vs {rtc.get('name')}"
                             )
                         if otc.get("args") != rtc.get("args"):
+                            tag = "[args] " if mode == "regression" else ""
                             diffs.append(
-                                f"Message {j} tool_call {k} args differ"
+                                f"{tag}Message {j} tool_call {k} args differ"
                             )
 
                 if not orig_tc and orig_content != replay_content:
+                    tag = "[content] " if mode == "regression" else ""
                     diffs.append(
-                        f"Message {j} content differs: "
+                        f"{tag}Message {j} content differs: "
                         f"{orig_content[:100]!r} vs {replay_content[:100]!r}"
                     )
 
         return diffs
 
+
+# ---------------------------------------------------------------------------
+# Helpers
+# ---------------------------------------------------------------------------
 
 def _msg_content(msg: Any) -> str:
     if isinstance(msg, dict):
