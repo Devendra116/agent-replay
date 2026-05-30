@@ -1,12 +1,12 @@
 [tool.poetry]
-name = "agent-replay-example"
+name = "langgraph-replay-example"
 version = "0.1.0"
-description = "Example: LangGraph agent with agent-replay"
+description = "Example: LangGraph agent with langgraph-replay"
 package-mode = false
 
 [tool.poetry.dependencies]
 python = "^3.10"
-agent-replay = { path = "../packages/sdk", develop = true }
+langgraph-replay = { path = "../packages/sdk", develop = true }
 langgraph = ">=0.2"
 langchain-core = ">=0.3"
 langchain-openai = ">=0.3"

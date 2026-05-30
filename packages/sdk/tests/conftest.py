@@ -7,7 +7,7 @@ from datetime import datetime, timezone
 
 import pytest
 
-from agent_replay.schema import get_connection
+from langgraph_replay.schema import get_connection
 
 
 @pytest.fixture

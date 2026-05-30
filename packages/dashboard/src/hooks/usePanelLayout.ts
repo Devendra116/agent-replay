@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from "react";
 
-const STORAGE_KEY = "agent-replay:panel-layout-v2";
+const STORAGE_KEY = "langgraph-replay:panel-layout-v2";
 
 export type ViewMode = "graph" | "split" | "inspector";
 

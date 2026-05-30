@@ -6,8 +6,8 @@ Records individual LLM calls, tool invocations, and their outputs to the
 
 Usage::
 
-    from agent_replay import ReplayCheckpointer
-    from agent_replay.callbacks import ReplayCallbackHandler
+    from langgraph_replay import ReplayCheckpointer
+    from langgraph_replay.callbacks import ReplayCallbackHandler
 
     cp = ReplayCheckpointer()
     handler = ReplayCallbackHandler(cp.db_path)
@@ -26,7 +26,7 @@ from uuid import UUID
 from langchain_core.callbacks import BaseCallbackHandler
 from langchain_core.outputs import ChatGeneration, LLMResult
 
-from agent_replay.schema import get_connection
+from langgraph_replay.schema import get_connection
 
 
 def _now_iso() -> str:
@@ -68,14 +68,14 @@ def _serialize_messages_batch(messages: list[list[Any]]) -> list[list[dict]]:
 
 
 class ReplayCallbackHandler(BaseCallbackHandler):
-    """Records LLM/tool lifecycle events to the agent-replay SQLite database.
+    """Records LLM/tool lifecycle events to the langgraph-replay SQLite database.
 
     Writes to two tables:
     - ``events``: truncated previews for dashboard display (backward compat)
     - ``recorded_io``: full serialized blobs for deterministic replay
     """
 
-    name = "agent_replay"
+    name = "langgraph_replay"
 
     def __init__(self, db_path: str) -> None:
         super().__init__()

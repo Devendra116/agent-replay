@@ -3,7 +3,7 @@ requires = ["hatchling"]
 build-backend = "hatchling.build"
 
 [project]
-name = "agent-replay"
+name = "langgraph-replay"
 version = "0.1.0"
 description = "Time-travel debugging for LangGraph agents — record, replay, fork, and catch regressions from a single SQLite file."
 readme = "README.md"
@@ -63,14 +63,14 @@ dev = [
 ]
 
 [project.scripts]
-agent-replay = "agent_replay.cli:main"
+langgraph-replay = "langgraph_replay.cli:main"
 
 [tool.hatch.build]
 # Dashboard bundle is gitignored but must ship in the PyPI wheel.
-artifacts = ["agent_replay/static"]
+artifacts = ["langgraph_replay/static"]
 
 [tool.hatch.build.targets.wheel]
-packages = ["agent_replay"]
+packages = ["langgraph_replay"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

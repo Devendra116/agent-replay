@@ -6,7 +6,7 @@ forks from it, and re-executes the graph with the current code.
 
 Usage::
 
-    from agent_replay.restart import RestartEngine
+    from langgraph_replay.restart import RestartEngine
 
     engine = RestartEngine("replay.db", compiled_graph)
     result = engine.restart("chat-1", from_step=6)
@@ -24,9 +24,9 @@ from typing import Any
 from langgraph.checkpoint.base import uuid6
 from langgraph.graph.state import CompiledStateGraph
 
-from agent_replay.fork import ForkManager
-from agent_replay.labels import get_label
-from agent_replay.schema import get_connection
+from langgraph_replay.fork import ForkManager
+from langgraph_replay.labels import get_label
+from langgraph_replay.schema import get_connection
 
 
 @dataclass
@@ -259,7 +259,7 @@ class RestartEngine:
         finally:
             cur.close()
 
-        from agent_replay.checkpointer import ReplayCheckpointer
+        from langgraph_replay.checkpointer import ReplayCheckpointer
         restart_checkpointer = ReplayCheckpointer(db_path=self.db_path)
 
         original_checkpointer = self.graph.checkpointer

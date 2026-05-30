@@ -17,7 +17,7 @@ from typing import Any
 from langchain_core.runnables import RunnableConfig
 from langgraph.checkpoint.base import uuid6
 
-from agent_replay.schema import get_connection
+from langgraph_replay.schema import get_connection
 
 
 class ForkManager:

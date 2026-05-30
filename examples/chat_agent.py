@@ -1,7 +1,7 @@
 """
-agent-replay example — chat agent with tools.
+langgraph-replay example — chat agent with tools.
 
-This is a normal LangGraph agent. The only agent-replay additions are:
+This is a normal LangGraph agent. The only langgraph-replay additions are:
   - ReplayCheckpointer (replaces the default checkpointer)
   - ReplayCallbackHandler (records LLM calls + tool invocations)
 
@@ -17,12 +17,12 @@ Run:
     poetry run python chat_agent.py
 
 Dashboard:
-    poetry run agent-replay dev --db chat_replay.db --graph chat_agent:build_graph
+    poetry run langgraph-replay dev --db chat_replay.db --graph chat_agent:build_graph
     → http://localhost:8777
 
 Replay:
-    poetry run agent-replay replay --db chat_replay.db --graph chat_agent:build_graph --thread chat-1 --mode deterministic
-    poetry run agent-replay replay --db chat_replay.db --graph chat_agent:build_graph --thread chat-1 --mode regression
+    poetry run langgraph-replay replay --db chat_replay.db --graph chat_agent:build_graph --thread chat-1 --mode deterministic
+    poetry run langgraph-replay replay --db chat_replay.db --graph chat_agent:build_graph --thread chat-1 --mode regression
 """
 
 from __future__ import annotations
@@ -36,7 +36,7 @@ from langgraph.prebuilt import ToolNode
 
 load_dotenv()
 
-from agent_replay import ReplayCallbackHandler, ReplayCheckpointer  # noqa: E402
+from langgraph_replay import ReplayCallbackHandler, ReplayCheckpointer  # noqa: E402
 
 DB_PATH = "chat_replay.db"
 
@@ -136,8 +136,8 @@ def main():
 
     print(f"Saved to {DB_PATH}\n")
     print("Next steps:")
-    print(f"  agent-replay dev --db {DB_PATH} --graph chat_agent:build_graph")
-    print(f"  agent-replay replay --db {DB_PATH} --graph chat_agent:build_graph --thread chat-1 --mode deterministic")
+    print(f"  langgraph-replay dev --db {DB_PATH} --graph chat_agent:build_graph")
+    print(f"  langgraph-replay replay --db {DB_PATH} --graph chat_agent:build_graph --thread chat-1 --mode deterministic")
 
 
 if __name__ == "__main__":

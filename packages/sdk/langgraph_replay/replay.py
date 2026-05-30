@@ -20,7 +20,7 @@ different step count).
 
 Usage::
 
-    from agent_replay.replay import ReplayRunner
+    from langgraph_replay.replay import ReplayRunner
 
     runner = ReplayRunner("replay.db", compiled_graph)
 
@@ -48,7 +48,7 @@ from langgraph.graph import add_messages
 from pydantic import ConfigDict
 from typing_extensions import TypedDict
 
-from agent_replay.schema import get_connection
+from langgraph_replay.schema import get_connection
 
 
 class _ReplayState(TypedDict):
@@ -367,7 +367,7 @@ class ReplayRunner:
         from langgraph.graph import StateGraph
         from langgraph.prebuilt import ToolNode
 
-        from agent_replay.checkpointer import ReplayCheckpointer
+        from langgraph_replay.checkpointer import ReplayCheckpointer
 
         replay_checkpointer = ReplayCheckpointer(db_path=self.db_path)
 

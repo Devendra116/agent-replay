@@ -5,7 +5,7 @@ GitHub renders the root **`README.md`**.
 
 ## Trusted publishing (recommended)
 
-1. Create project `agent-replay` on https://pypi.org
+1. Create project `langgraph-replay` on https://pypi.org
 2. **Publishing → Add pending publisher**
    - Owner: `devendra116`
    - Repository: `agent-replay-engine`

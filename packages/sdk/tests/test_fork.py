@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import pytest
 
-from agent_replay.fork import ForkManager
+from langgraph_replay.fork import ForkManager
 
 from conftest import seed_checkpoint
 

@@ -6,7 +6,7 @@ import path from "path";
 export default defineConfig({
   plugins: [react(), tailwindcss()],
   build: {
-    outDir: path.resolve(__dirname, "../sdk/agent_replay/static"),
+    outDir: path.resolve(__dirname, "../sdk/langgraph_replay/static"),
     emptyOutDir: true,
   },
   server: {

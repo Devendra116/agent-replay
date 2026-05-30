@@ -3,7 +3,7 @@ requires = ["hatchling"]
 build-backend = "hatchling.build"
 
 [project]
-name = "agent-replay-monorepo"
+name = "langgraph-replay-monorepo"
 version = "0.0.0"
 description = "Monorepo workspace — not published to PyPI"
 requires-python = ">=3.10"
@@ -17,7 +17,7 @@ select = ["E", "F", "I"]
 ignore = ["E501"]
 
 [tool.ruff.lint.per-file-ignores]
-"packages/sdk/agent_replay/checkpointer.py" = ["E402"]
+"packages/sdk/langgraph_replay/checkpointer.py" = ["E402"]
 
 [tool.pytest.ini_options]
 testpaths = ["packages/sdk/tests"]

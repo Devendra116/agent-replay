@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from agent_replay.diff import StateDiffEngine
+from langgraph_replay.diff import StateDiffEngine
 
 
 class _Msg:

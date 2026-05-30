@@ -1,4 +1,4 @@
-"""SQLite schema creation for agent-replay."""
+"""SQLite schema creation for langgraph-replay."""
 
 from __future__ import annotations
 

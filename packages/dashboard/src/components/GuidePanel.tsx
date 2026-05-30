@@ -36,7 +36,7 @@ export default function GuidePanel({ runEnabled }: Props) {
         </div>
         {!runEnabled && (
           <code className="block mt-6 text-[11px] font-mono text-[var(--text-faint)] break-all">
-            agent-replay dev --graph module:build_graph
+            langgraph-replay dev --graph module:build_graph
           </code>
         )}
       </div>

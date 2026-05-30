@@ -1,8 +1,8 @@
 <p align="center">
-  <img src="https://github.com/devendra116/agent-replay-engine/raw/main/docs/logo.svg" alt="Agent Replay" width="80" height="80" />
+  <img src="https://github.com/devendra116/agent-replay-engine/raw/main/docs/logo.svg" alt="LangGraph Replay" width="80" height="80" />
 </p>
 
-<h1 align="center">agent-replay</h1>
+<h1 align="center">langgraph-replay</h1>
 
 <p align="center">
   <strong>Time-travel debugging for LangGraph agents.</strong><br/>
@@ -10,8 +10,8 @@
 </p>
 
 <p align="center">
-  <a href="https://pypi.org/project/agent-replay/"><img src="https://img.shields.io/pypi/v/agent-replay.svg" alt="PyPI" /></a>
-  <a href="https://pypi.org/project/agent-replay/"><img src="https://img.shields.io/pypi/pyversions/agent-replay.svg" alt="Python" /></a>
+  <a href="https://pypi.org/project/langgraph-replay/"><img src="https://img.shields.io/pypi/v/langgraph-replay.svg" alt="PyPI" /></a>
+  <a href="https://pypi.org/project/langgraph-replay/"><img src="https://img.shields.io/pypi/pyversions/langgraph-replay.svg" alt="Python" /></a>
   <a href="https://github.com/devendra116/agent-replay-engine/blob/main/LICENSE"><img src="https://img.shields.io/badge/license-MIT-blue.svg" alt="License" /></a>
 </p>
 
@@ -20,14 +20,14 @@
 ## Install
 
 ```bash
-pip install agent-replay
+pip install langgraph-replay
 ```
 
 Requires **Python 3.10+** and a [LangGraph](https://github.com/langchain-ai/langgraph) agent.
 
-## Why agent-replay?
+## Why langgraph-replay?
 
-LLM agents are non-deterministic. A prompt tweak or model upgrade can silently break routing, and you only discover it in production. agent-replay gives you:
+LLM agents are non-deterministic. A prompt tweak or model upgrade can silently break routing, and you only discover it in production. langgraph-replay gives you:
 
 - **Full execution history** in a single SQLite file — no external services.
 - **Deterministic replay** — substitute recorded LLM + tool responses. Zero API calls, instant re-execution.
@@ -38,7 +38,7 @@ LLM agents are non-deterministic. A prompt tweak or model upgrade can silently b
 ## Quick start
 
 ```python
-from agent_replay import ReplayCheckpointer, ReplayCallbackHandler
+from langgraph_replay import ReplayCheckpointer, ReplayCallbackHandler
 
 checkpointer = ReplayCheckpointer(db_path="replay.db")
 handler = ReplayCallbackHandler("replay.db")
@@ -53,8 +53,8 @@ graph.invoke(
 Launch the dashboard:
 
 ```bash
-agent-replay dev --db replay.db
-agent-replay dev --db replay.db --graph my_agent:build_graph   # enables Re-run and Fork
+langgraph-replay dev --db replay.db
+langgraph-replay dev --db replay.db --graph my_agent:build_graph   # enables Re-run and Fork
 ```
 
 ## Features
@@ -81,22 +81,22 @@ agent-replay dev --db replay.db --graph my_agent:build_graph   # enables Re-run 
 
 ```bash
 # Launch dashboard
-agent-replay dev --db replay.db --graph my_agent:build_graph
+langgraph-replay dev --db replay.db --graph my_agent:build_graph
 
 # Restart from a specific step
-agent-replay replay --db replay.db --graph my_agent:build_graph --thread run-1 --from-step 3
+langgraph-replay replay --db replay.db --graph my_agent:build_graph --thread run-1 --from-step 3
 
 # Deterministic replay (no API calls)
-agent-replay replay --db replay.db --graph my_agent:build_graph --thread run-1 --mode deterministic
+langgraph-replay replay --db replay.db --graph my_agent:build_graph --thread run-1 --mode deterministic
 
 # Regression replay (real LLM, recorded tools)
-agent-replay replay --db replay.db --graph my_agent:build_graph --thread run-1 --mode regression
+langgraph-replay replay --db replay.db --graph my_agent:build_graph --thread run-1 --mode regression
 ```
 
 ## Python API
 
 ```python
-from agent_replay import (
+from langgraph_replay import (
     ReplayCheckpointer,
     ReplayCallbackHandler,
     StateDiffEngine,

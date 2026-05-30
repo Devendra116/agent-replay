@@ -1,4 +1,4 @@
-"""FastAPI server for the agent-replay dashboard.
+"""FastAPI server for the langgraph-replay dashboard.
 
 Serves two things:
   1. REST API that the React dashboard consumes (``/api/...``)
@@ -25,10 +25,10 @@ from langgraph.checkpoint.serde.jsonplus import JsonPlusSerializer
 from langgraph.graph.state import CompiledStateGraph
 from pydantic import BaseModel
 
-from agent_replay.diff import StateDiffEngine
-from agent_replay.fork import ForkManager
-from agent_replay.labels import get_label, set_label
-from agent_replay.schema import get_connection
+from langgraph_replay.diff import StateDiffEngine
+from langgraph_replay.fork import ForkManager
+from langgraph_replay.labels import get_label, set_label
+from langgraph_replay.schema import get_connection
 
 _STATIC_DIR = Path(__file__).parent / "static"
 _serde = JsonPlusSerializer()
@@ -95,7 +95,7 @@ def create_app(
     graph: CompiledStateGraph | None = None,
 ) -> FastAPI:
     """Build and return the FastAPI application."""
-    app = FastAPI(title="agent-replay", version="0.2.0")
+    app = FastAPI(title="langgraph-replay", version="0.2.0")
     app.add_middleware(
         CORSMiddleware,
         allow_origins=["*"],
@@ -353,7 +353,7 @@ def create_app(
                 raise HTTPException(
                     501,
                     "Run after fork requires a graph. "
-                    "Use agent-replay dev --graph module:factory.",
+                    "Use langgraph-replay dev --graph module:factory.",
                 )
             input_data = None
             if req.instruction and req.instruction.strip():
@@ -442,7 +442,7 @@ def create_app(
                 501,
                 "Run is not available -- the server was started without a graph. "
                 "Pass your compiled graph to serve(graph=...) or use "
-                "agent-replay dev --graph module:factory.",
+                "langgraph-replay dev --graph module:factory.",
             )
 
         cur = conn.cursor()
@@ -577,10 +577,10 @@ def create_app(
             raise HTTPException(
                 501,
                 "Restart requires a graph. Start with: "
-                "agent-replay dev --graph module:build_graph",
+                "langgraph-replay dev --graph module:build_graph",
             )
 
-        from agent_replay.restart import RestartEngine
+        from langgraph_replay.restart import RestartEngine
 
         engine = RestartEngine(db_path, _graph, conn=conn)
         try:
@@ -617,13 +617,13 @@ def create_app(
             raise HTTPException(
                 501,
                 "Replay requires a graph. Start with: "
-                "agent-replay dev --graph module:build_graph",
+                "langgraph-replay dev --graph module:build_graph",
             )
 
         if req.mode not in ("deterministic", "regression"):
             raise HTTPException(400, f"Invalid mode: {req.mode!r}. Use 'deterministic' or 'regression'.")
 
-        from agent_replay.replay import ReplayRunner
+        from langgraph_replay.replay import ReplayRunner
 
         runner = ReplayRunner(db_path, _graph, conn=conn)
         report = runner.replay(thread_id, mode=req.mode)

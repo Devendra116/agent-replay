@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from agent_replay.schema import SCHEMA_VERSION, get_connection
+from langgraph_replay.schema import SCHEMA_VERSION, get_connection
 
 
 def test_creates_schema_on_first_open(db_path):

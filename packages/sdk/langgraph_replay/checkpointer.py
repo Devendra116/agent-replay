@@ -31,7 +31,7 @@ from langgraph.checkpoint.base import (
 )
 from langgraph.checkpoint.serde.jsonplus import JsonPlusSerializer
 
-from agent_replay.schema import get_connection
+from langgraph_replay.schema import get_connection
 
 _DEFAULT_DB = "replay.db"
 
@@ -41,7 +41,7 @@ class ReplayCheckpointer(BaseCheckpointSaver[int]):
 
     Usage::
 
-        from agent_replay import ReplayCheckpointer
+        from langgraph_replay import ReplayCheckpointer
 
         checkpointer = ReplayCheckpointer()          # ./replay.db
         graph = workflow.compile(checkpointer=checkpointer)

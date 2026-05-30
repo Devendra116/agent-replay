@@ -1,18 +1,18 @@
-"""CLI entry point for agent-replay.
+"""CLI entry point for langgraph-replay.
 
 Usage::
 
-    agent-replay dev                          # defaults: ./replay.db, port 8777
-    agent-replay dev --db my.db --port 9000
+    langgraph-replay dev                          # defaults: ./replay.db, port 8777
+    langgraph-replay dev --db my.db --port 9000
 
     # Enable the "Run" button in the dashboard by providing a graph:
-    agent-replay dev --db my.db --graph my_agent:build_graph
+    langgraph-replay dev --db my.db --graph my_agent:build_graph
 
     # Restart a workflow from a specific step:
-    agent-replay replay --db my.db --graph my_agent:build_graph --thread chat-1 --from-step 3
+    langgraph-replay replay --db my.db --graph my_agent:build_graph --thread chat-1 --from-step 3
 
     # Restart from the last checkpoint:
-    agent-replay replay --db my.db --graph my_agent:build_graph --thread chat-1 --from-last
+    langgraph-replay replay --db my.db --graph my_agent:build_graph --thread chat-1 --from-last
 """
 
 from __future__ import annotations
@@ -66,7 +66,7 @@ def _import_graph(spec: str):
 
 @click.group()
 def main() -> None:
-    """agent-replay – forkable deterministic replay for LangGraph."""
+    """langgraph-replay – forkable deterministic replay for LangGraph."""
 
 
 @main.command()
@@ -80,15 +80,15 @@ def main() -> None:
     "Enables the 'Run' button in the dashboard.",
 )
 def dev(db: str, port: int, host: str, graph: str | None) -> None:
-    """Start the agent-replay dashboard server."""
-    from agent_replay.server import serve
+    """Start the langgraph-replay dashboard server."""
+    from langgraph_replay.server import serve
 
     compiled_graph = None
     if graph:
         compiled_graph = _import_graph(graph)
         click.echo(f"  Graph loaded from {graph} — Run button enabled")
 
-    click.echo(f"agent-replay dev  →  http://{host}:{port}  (db: {db})")
+    click.echo(f"langgraph-replay dev  →  http://{host}:{port}  (db: {db})")
     serve(db=db, port=port, host=host, graph=compiled_graph)
 
 
@@ -138,7 +138,7 @@ def replay(
     compiled_graph = _import_graph(graph)
 
     if not thread_id:
-        from agent_replay.restart import RestartEngine
+        from langgraph_replay.restart import RestartEngine
         engine = RestartEngine(db, compiled_graph)
         threads = engine.list_threads()
         if not threads:
@@ -154,7 +154,7 @@ def replay(
         return
 
     if list_steps:
-        from agent_replay.restart import RestartEngine
+        from langgraph_replay.restart import RestartEngine
         engine = RestartEngine(db, compiled_graph)
         steps = engine.list_steps(thread_id)
         if not steps:
@@ -168,7 +168,7 @@ def replay(
 
     # -- deterministic / regression modes ----------------------------------
     if mode in ("deterministic", "regression"):
-        from agent_replay.replay import ReplayRunner
+        from langgraph_replay.replay import ReplayRunner
 
         click.echo(f"Replaying {thread_id} in {mode} mode…")
         runner = ReplayRunner(db, compiled_graph)
@@ -190,7 +190,7 @@ def replay(
 
     # -- restart mode (default) -------------------------------------------
     if from_step is None and not from_last:
-        from agent_replay.restart import RestartEngine
+        from langgraph_replay.restart import RestartEngine
         engine = RestartEngine(db, compiled_graph)
         steps = engine.list_steps(thread_id)
         if not steps:
@@ -202,7 +202,7 @@ def replay(
         click.echo("\nUse --from-step <index> or --from-last to restart.")
         return
 
-    from agent_replay.restart import RestartEngine
+    from langgraph_replay.restart import RestartEngine
     engine = RestartEngine(db, compiled_graph)
 
     click.echo(f"Restarting {thread_id} from step {from_step if from_step is not None else 'last'}…")
@@ -236,5 +236,5 @@ def replay(
         click.echo("    Try --from-step with an earlier step, or use --instruction.")
 
     click.echo("\n  View in dashboard:")
-    click.echo(f"    agent-replay dev --db {db} --graph {graph}")
+    click.echo(f"    langgraph-replay dev --db {db} --graph {graph}")
     click.echo(f"    → http://127.0.0.1:8777/?thread={result.new_thread_id}")

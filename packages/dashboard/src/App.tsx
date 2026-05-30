@@ -356,7 +356,7 @@ export default function App() {
 
   const executeRerun = useCallback(async () => {
     if (!selectedThread || !capabilities.run_enabled) {
-      showStatus("Re-run requires: agent-replay dev --graph your_module:build_graph");
+      showStatus("Re-run requires: langgraph-replay dev --graph your_module:build_graph");
       return;
     }
     setRunning(true);
@@ -485,7 +485,7 @@ export default function App() {
               <p className="px-4 pb-2 text-[12px] text-[var(--text-faint)]">
                 Run disabled — start with{" "}
                 <code className="font-mono text-[var(--text-muted)]">
-                  agent-replay dev --graph module:build_graph
+                  langgraph-replay dev --graph module:build_graph
                 </code>
               </p>
             )}

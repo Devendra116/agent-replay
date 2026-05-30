@@ -47,7 +47,7 @@ jobs:
           assert wheels, "no wheel produced"
           names = zipfile.ZipFile(wheels[0]).namelist()
           assert any(n.endswith(".py") for n in names), "python sources missing from wheel"
-          assert any("agent_replay/static/index.html" in n for n in names), "dashboard static missing"
+          assert any("langgraph_replay/static/index.html" in n for n in names), "dashboard static missing"
           size_kb = wheels[0].stat().st_size / 1024
           print(f"OK: {wheels[0].name} ({size_kb:.0f} KB)")
           PY

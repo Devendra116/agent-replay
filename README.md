@@ -1,8 +1,8 @@
 <p align="center">
-  <img src="docs/logo.svg" alt="Agent Replay" width="80" height="80" />
+  <img src="docs/logo.svg" alt="LangGraph Replay" width="80" height="80" />
 </p>
 
-<h1 align="center">agent-replay</h1>
+<h1 align="center">langgraph-replay</h1>
 
 <p align="center">
   <strong>Time-travel debugging for LangGraph agents.</strong><br/>
@@ -10,16 +10,16 @@
 </p>
 
 <p align="center">
-  <a href="https://pypi.org/project/agent-replay/"><img src="https://img.shields.io/pypi/v/agent-replay.svg" alt="PyPI" /></a>
-  <a href="https://pypi.org/project/agent-replay/"><img src="https://img.shields.io/pypi/pyversions/agent-replay.svg" alt="Python" /></a>
+  <a href="https://pypi.org/project/langgraph-replay/"><img src="https://img.shields.io/pypi/v/langgraph-replay.svg" alt="PyPI" /></a>
+  <a href="https://pypi.org/project/langgraph-replay/"><img src="https://img.shields.io/pypi/pyversions/langgraph-replay.svg" alt="Python" /></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-blue.svg" alt="License" /></a>
 </p>
 
 ---
 
-## Why agent-replay?
+## Why langgraph-replay?
 
-LLM agents are non-deterministic. A prompt tweak or model upgrade can silently break routing logic, and you only find out in production. **agent-replay** gives you a local, zero-config way to:
+LLM agents are non-deterministic. A prompt tweak or model upgrade can silently break routing logic, and you only find out in production. **langgraph-replay** gives you a local, zero-config way to:
 
 - **See exactly what happened** — every LangGraph step stored in a single SQLite file with full state snapshots.
 - **Replay without burning tokens** — deterministic mode substitutes recorded LLM responses and tool outputs. No API calls, instant execution.
@@ -31,7 +31,7 @@ One `pip install`, one `.db` file, a built-in dashboard. No infrastructure.
 ## Install
 
 ```bash
-pip install agent-replay
+pip install langgraph-replay
 ```
 
 Requires Python 3.10+.
@@ -39,7 +39,7 @@ Requires Python 3.10+.
 ## Quick start
 
 ```python
-from agent_replay import ReplayCheckpointer, ReplayCallbackHandler
+from langgraph_replay import ReplayCheckpointer, ReplayCallbackHandler
 
 checkpointer = ReplayCheckpointer(db_path="replay.db")
 handler = ReplayCallbackHandler("replay.db")
@@ -54,7 +54,7 @@ graph.invoke(
 Launch the dashboard:
 
 ```bash
-agent-replay dev --db replay.db --graph my_agent:build_graph
+langgraph-replay dev --db replay.db --graph my_agent:build_graph
 # → http://127.0.0.1:8777
 ```
 
@@ -77,7 +77,7 @@ make examples
 cd examples
 cp .env.example .env   # OpenAI-compatible API key
 poetry run python chat_agent.py
-poetry run agent-replay dev --db chat_replay.db --graph chat_agent:build_graph
+poetry run langgraph-replay dev --db chat_replay.db --graph chat_agent:build_graph
 # → http://127.0.0.1:8777
 ```
 

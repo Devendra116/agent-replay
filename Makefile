@@ -24,14 +24,14 @@ install-dev:
 lint: lint-python typecheck-ui
 
 lint-python:
-	ruff check "$(SDK)/agent_replay"
+	ruff check "$(SDK)/langgraph_replay"
 
 typecheck-ui:
 	cd "$(DASH)" && npm ci && npx tsc --noEmit
 
 format:
-	ruff format "$(SDK)/agent_replay"
-	ruff check --fix "$(SDK)/agent_replay"
+	ruff format "$(SDK)/langgraph_replay"
+	ruff check --fix "$(SDK)/langgraph_replay"
 
 build-ui:
 	cd "$(DASH)" && npm ci && npm run build
@@ -50,4 +50,4 @@ examples:
 	cd "$(EXAMPLES)" && poetry install
 
 dev:
-	cd "$(EXAMPLES)" && poetry run agent-replay dev --db chat_replay.db --graph chat_agent:build_graph
+	cd "$(EXAMPLES)" && poetry run langgraph-replay dev --db chat_replay.db --graph chat_agent:build_graph
