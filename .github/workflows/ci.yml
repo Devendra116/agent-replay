@@ -1,0 +1,53 @@
+name: CI
+
+on:
+  push:
+    branches: [main, master]
+  pull_request:
+    branches: [main, master]
+
+jobs:
+  lint-and-build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+          cache: npm
+          cache-dependency-path: packages/dashboard/package-lock.json
+
+      - name: Install Python dev deps
+        run: pip install -e "packages/sdk[dev]"
+
+      - name: Ruff lint
+        run: make lint-python
+
+      - name: Tests
+        run: make test
+
+      - name: Typecheck dashboard
+        run: make typecheck-ui
+
+      - name: Build package
+        run: make build
+
+      - name: Verify wheel contents
+        run: |
+          python - <<'PY'
+          import zipfile
+          from pathlib import Path
+
+          wheels = list(Path("packages/sdk/dist").glob("*.whl"))
+          assert wheels, "no wheel produced"
+          names = zipfile.ZipFile(wheels[0]).namelist()
+          assert any(n.endswith(".py") for n in names), "python sources missing from wheel"
+          assert any("agent_replay/static/index.html" in n for n in names), "dashboard static missing"
+          size_kb = wheels[0].stat().st_size / 1024
+          print(f"OK: {wheels[0].name} ({size_kb:.0f} KB)")
+          PY

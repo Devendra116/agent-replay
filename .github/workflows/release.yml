@@ -1,0 +1,55 @@
+name: Release to PyPI
+
+on:
+  push:
+    tags:
+      # Glob: v0.1.0, v1.2.3-rc1 (semver enforced in Validate release tag step)
+      - "v*.*.*"
+
+permissions:
+  contents: read
+  id-token: write
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    environment: pypi
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+          cache: npm
+          cache-dependency-path: packages/dashboard/package-lock.json
+
+      - name: Validate release tag
+        run: |
+          TAG="${GITHUB_REF_NAME}"
+          if ! [[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]]; then
+            echo "::error::Release tag must be semver with a v prefix, e.g. v0.1.0 (got: $TAG)"
+            exit 1
+          fi
+          echo "Release tag: $TAG"
+
+      - name: Sync package version from tag
+        run: |
+          TAG="${GITHUB_REF_NAME#v}"
+          echo "Package version: $TAG"
+          sed -i "s/^version = \".*\"/version = \"${TAG}\"/" packages/sdk/pyproject.toml
+          grep '^version' packages/sdk/pyproject.toml
+
+      - name: Install build tools
+        run: pip install -e "packages/sdk[dev]"
+
+      - name: Test and build
+        run: make test && make build
+
+      - name: Publish to PyPI
+        uses: pypa/gh-action-pypi-publish@release/v1
+        with:
+          packages-dir: packages/sdk/dist/
