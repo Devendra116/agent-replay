@@ -68,6 +68,12 @@ export default function ReplayPanel({
     [threadId, onStatus],
   );
 
+  const handleOpenReplay = useCallback(() => {
+    if (report?.replay_thread_id) {
+      onRestarted(report.replay_thread_id);
+    }
+  }, [report, onRestarted]);
+
   return (
     <div className="space-y-4">
       {/* Restart from here */}
@@ -168,8 +174,17 @@ export default function ReplayPanel({
             <p className="text-[11px] text-red-300/80 font-mono">{report.error}</p>
           )}
 
-          <div className="text-[11px] text-[var(--text-faint)] mt-1">
-            Mode: {report.mode} · {report.matched_steps}/{report.total_steps} steps matched
+          <div className="text-[11px] text-[var(--text-faint)] mt-1 flex items-center justify-between">
+            <span>Mode: {report.mode} · {report.matched_steps}/{report.total_steps} steps matched</span>
+            {report.replay_thread_id && (
+              <button
+                type="button"
+                onClick={handleOpenReplay}
+                className="text-[11px] text-[var(--accent)] hover:underline font-medium"
+              >
+                Open execution →
+              </button>
+            )}
           </div>
 
           {report.steps.filter((s) => !s.matched).length > 0 && (

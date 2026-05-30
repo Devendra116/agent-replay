@@ -208,13 +208,13 @@ def create_app(
                 cur.execute(
                     "SELECT thread_id, parent_id, thread_type, source_checkpoint_id, "
                     "display_name, created_at FROM threads "
-                    "WHERE thread_type = ? ORDER BY created_at",
+                    "WHERE thread_type = ? ORDER BY created_at DESC",
                     (thread_type,),
                 )
             else:
                 cur.execute(
                     "SELECT thread_id, parent_id, thread_type, source_checkpoint_id, "
-                    "display_name, created_at FROM threads ORDER BY created_at"
+                    "display_name, created_at FROM threads ORDER BY created_at DESC"
                 )
             rows = [dict(r) for r in cur.fetchall()]
         finally:
@@ -632,6 +632,7 @@ def create_app(
 
         return {
             "thread_id": report.thread_id,
+            "replay_thread_id": report.replay_thread_id,
             "mode": report.mode,
             "passed": report.passed,
             "summary": report.summary(),

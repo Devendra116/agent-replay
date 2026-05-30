@@ -147,6 +147,7 @@ export interface StepComparison {
 
 export interface ReplayReport {
   thread_id: string;
+  replay_thread_id: string | null;
   mode: string;
   passed: boolean;
   summary: string;

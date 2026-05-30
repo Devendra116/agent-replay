@@ -2,6 +2,9 @@ import { useMemo, useState } from "react";
 import type { ThreadSummary } from "../api/client";
 import Logo from "./Logo";
 import ThreadRow, { threadLabel } from "./ThreadRow";
+import { formatRelativeTime } from "../utils/stepKind";
+
+type SidebarFilter = "all" | "workflows" | "runs";
 
 interface Props {
   threads: ThreadSummary[];
@@ -9,6 +12,7 @@ interface Props {
   loading: boolean;
   onSelect: (threadId: string) => void;
   onRename: (threadId: string, name: string) => Promise<void>;
+  onHome: () => void;
 }
 
 interface WorkflowTree {
@@ -21,14 +25,35 @@ function shortId(id: string): string {
   return id.length > 12 ? id.slice(0, 12) + "…" : id;
 }
 
+function byCreatedDesc(a: ThreadSummary, b: ThreadSummary): number {
+  return (b.created_at ?? "").localeCompare(a.created_at ?? "");
+}
+
+function sortTreeChildren(tree: WorkflowTree): WorkflowTree {
+  return {
+    ...tree,
+    branches: [...tree.branches].sort(byCreatedDesc),
+    executions: [...tree.executions].sort(byCreatedDesc),
+  };
+}
+
+function formatCreatedAt(iso: string | null | undefined): string {
+  if (!iso) return "";
+  const ms = Date.parse(iso);
+  if (Number.isNaN(ms)) return "";
+  return formatRelativeTime(ms);
+}
+
 export default function Sidebar({
   threads,
   selectedThreadId,
   loading,
   onSelect,
   onRename,
+  onHome,
 }: Props) {
   const [search, setSearch] = useState("");
+  const [filter, setFilter] = useState<SidebarFilter>("all");
   const [expandedWorkflows, setExpandedWorkflows] = useState<Set<string> | null>(null);
 
   const trees = useMemo(() => {
@@ -64,16 +89,22 @@ export default function Sidebar({
       }
     }
 
-    for (const wf of wfList) {
+    for (const wf of [...wfList].sort(byCreatedDesc)) {
       const children = wfChildMap.get(wf.thread_id)!;
-      workflows.push({
-        workflow: wf,
-        branches: children.branches,
-        executions: children.executions,
-      });
+      workflows.push(
+        sortTreeChildren({
+          workflow: wf,
+          branches: children.branches,
+          executions: children.executions,
+        }),
+      );
     }
 
-    return { workflows, orphanBranches, orphanExecutions };
+    return {
+      workflows,
+      orphanBranches: [...orphanBranches].sort(byCreatedDesc),
+      orphanExecutions: [...orphanExecutions].sort(byCreatedDesc),
+    };
   }, [threads]);
 
   const filtered = useMemo(() => {
@@ -147,15 +178,20 @@ export default function Sidebar({
     <aside className="w-[270px] shrink-0 flex flex-col border-r border-[var(--border)] bg-[var(--bg-elevated)]">
       {/* Header */}
       <div className="shrink-0 px-3 py-3 border-b border-[var(--border)]">
-        <div className="flex items-center gap-2.5 mb-3">
+        <button
+          type="button"
+          onClick={onHome}
+          className="flex items-center gap-2.5 mb-3 w-full text-left rounded-md px-1 py-1 -mx-1 hover:bg-[var(--bg-hover)] transition-colors group"
+          title="Back to home"
+        >
           <Logo />
           <div className="min-w-0">
-            <p className="text-[13px] font-semibold text-[var(--text-primary)] tracking-tight">
+            <p className="text-[13px] font-semibold text-[var(--text-primary)] tracking-tight group-hover:text-[var(--accent)] transition-colors">
               Agent Replay
             </p>
             <p className="text-[10px] text-[var(--text-faint)]">Execution debugger</p>
           </div>
-        </div>
+        </button>
         <input
           type="search"
           placeholder="Search threads…"
@@ -165,65 +201,137 @@ export default function Sidebar({
         />
       </div>
 
-      {/* Stats bar */}
-      <div className="shrink-0 px-3 py-1.5 flex gap-3 text-[10px] text-[var(--text-faint)] border-b border-[var(--border)]">
-        <span>{filtered.workflows.length} workflow{filtered.workflows.length !== 1 ? "s" : ""}</span>
-        <span className="text-[var(--fork)]">{totalBranches} branch{totalBranches !== 1 ? "es" : ""}</span>
-        <span>{totalExecutions} run{totalExecutions !== 1 ? "s" : ""}</span>
+      {/* Filter tabs */}
+      <div className="shrink-0 px-2 py-1.5 flex gap-1 border-b border-[var(--border)]">
+        {(["all", "workflows", "runs"] as const).map((f) => {
+          const count =
+            f === "all"
+              ? threads.length
+              : f === "workflows"
+                ? filtered.workflows.length
+                : totalExecutions;
+          const active = filter === f;
+          return (
+            <button
+              key={f}
+              type="button"
+              onClick={() => setFilter(f)}
+              className={`flex-1 text-[10px] py-1 rounded transition-colors ${
+                active
+                  ? "bg-[var(--bg-hover)] text-[var(--text-primary)] font-medium"
+                  : "text-[var(--text-faint)] hover:text-[var(--text-secondary)]"
+              }`}
+            >
+              {f === "all" ? "All" : f === "workflows" ? "Workflows" : "Runs"}
+              <span className="ml-1 opacity-60">{count}</span>
+            </button>
+          );
+        })}
       </div>
 
-      {/* Tree */}
+      {/* List */}
       <div className="flex-1 overflow-y-auto px-1 py-1">
         {loading ? (
           <p className="text-[12px] text-[var(--text-faint)] px-2 py-3">Loading…</p>
-        ) : filtered.workflows.length === 0 && filtered.orphanBranches.length === 0 && filtered.orphanExecutions.length === 0 ? (
-          <p className="text-[12px] text-[var(--text-faint)] px-2 py-3">
-            {search ? "No matches" : "No workflows yet. Run an agent to get started."}
-          </p>
-        ) : (
-          <>
-            {filtered.workflows.map((tree) => (
-              <WorkflowNode
-                key={tree.workflow.thread_id}
-                tree={tree}
-                expanded={isExpanded(tree.workflow.thread_id)}
-                selectedThreadId={selectedThreadId}
-                onToggle={() => toggleWorkflow(tree.workflow.thread_id)}
-                onSelect={onSelect}
-                onRename={onRename}
+        ) : filter === "workflows" ? (
+          filtered.workflows.length === 0 ? (
+            <p className="text-[12px] text-[var(--text-faint)] px-2 py-3">
+              {search ? "No matches" : "No workflows yet."}
+            </p>
+          ) : (
+            filtered.workflows.map((tree) => (
+              <div key={tree.workflow.thread_id} className="mb-0.5">
+                <div className="flex items-center gap-0.5">
+                  <span className="w-5 h-5 flex items-center justify-center text-[10px] text-[var(--text-faint)] shrink-0">○</span>
+                  <div className="flex-1 min-w-0">
+                    <ThreadRow
+                      thread={tree.workflow}
+                      selected={tree.workflow.thread_id === selectedThreadId}
+                      threadType="workflow"
+                      durationLabel={tree.workflow.checkpoint_count > 0 ? `${tree.workflow.checkpoint_count} steps` : undefined}
+                      subtitle={formatCreatedAt(tree.workflow.created_at) || tree.workflow.thread_id}
+                      onSelect={() => onSelect(tree.workflow.thread_id)}
+                      onRename={(n) => onRename(tree.workflow.thread_id, n)}
+                    />
+                  </div>
+                </div>
+              </div>
+            ))
+          )
+        ) : filter === "runs" ? (
+          (() => {
+            const allRuns = [
+              ...filtered.workflows.flatMap((tree) => tree.executions),
+              ...filtered.orphanExecutions,
+            ].sort(byCreatedDesc);
+            if (allRuns.length === 0) {
+              return (
+                <p className="text-[12px] text-[var(--text-faint)] px-2 py-3">
+                  {search ? "No matches" : "No runs yet. Re-run or replay a workflow."}
+                </p>
+              );
+            }
+            return allRuns.map((run) => (
+              <ChildRow
+                key={run.thread_id}
+                thread={run}
+                selected={run.thread_id === selectedThreadId}
+                onSelect={() => onSelect(run.thread_id)}
+                onRename={(n) => onRename(run.thread_id, n)}
               />
-            ))}
+            ));
+          })()
+        ) : (
+          /* "all" - the default tree view */
+          filtered.workflows.length === 0 && filtered.orphanBranches.length === 0 && filtered.orphanExecutions.length === 0 ? (
+            <p className="text-[12px] text-[var(--text-faint)] px-2 py-3">
+              {search ? "No matches" : "No workflows yet. Run an agent to get started."}
+            </p>
+          ) : (
+            <>
+              {filtered.workflows.map((tree) => (
+                <WorkflowNode
+                  key={tree.workflow.thread_id}
+                  tree={tree}
+                  expanded={isExpanded(tree.workflow.thread_id)}
+                  selectedThreadId={selectedThreadId}
+                  onToggle={() => toggleWorkflow(tree.workflow.thread_id)}
+                  onSelect={onSelect}
+                  onRename={onRename}
+                />
+              ))}
 
-            {filtered.orphanBranches.length > 0 && (
-              <>
-                <div className="section-label mt-2">Orphan branches</div>
-                {filtered.orphanBranches.map((t) => (
-                  <ChildRow
-                    key={t.thread_id}
-                    thread={t}
-                    selected={t.thread_id === selectedThreadId}
-                    onSelect={() => onSelect(t.thread_id)}
-                    onRename={(n) => onRename(t.thread_id, n)}
-                  />
-                ))}
-              </>
-            )}
+              {filtered.orphanBranches.length > 0 && (
+                <>
+                  <div className="section-label mt-2">Orphan branches</div>
+                  {filtered.orphanBranches.map((t) => (
+                    <ChildRow
+                      key={t.thread_id}
+                      thread={t}
+                      selected={t.thread_id === selectedThreadId}
+                      onSelect={() => onSelect(t.thread_id)}
+                      onRename={(n) => onRename(t.thread_id, n)}
+                    />
+                  ))}
+                </>
+              )}
 
-            {filtered.orphanExecutions.length > 0 && (
-              <>
-                <div className="section-label mt-2">Orphan executions</div>
-                {filtered.orphanExecutions.map((t) => (
-                  <ChildRow
-                    key={t.thread_id}
-                    thread={t}
-                    selected={t.thread_id === selectedThreadId}
-                    onSelect={() => onSelect(t.thread_id)}
-                    onRename={(n) => onRename(t.thread_id, n)}
-                  />
-                ))}
-              </>
-            )}
-          </>
+              {filtered.orphanExecutions.length > 0 && (
+                <>
+                  <div className="section-label mt-2">Orphan executions</div>
+                  {filtered.orphanExecutions.map((t) => (
+                    <ChildRow
+                      key={t.thread_id}
+                      thread={t}
+                      selected={t.thread_id === selectedThreadId}
+                      onSelect={() => onSelect(t.thread_id)}
+                      onRename={(n) => onRename(t.thread_id, n)}
+                    />
+                  ))}
+                </>
+              )}
+            </>
+          )
         )}
       </div>
     </aside>
@@ -277,6 +385,7 @@ function WorkflowNode({
             selected={isSelected}
             threadType="workflow"
             durationLabel={wf.checkpoint_count > 0 ? `${wf.checkpoint_count} steps` : undefined}
+            subtitle={formatCreatedAt(wf.created_at) || undefined}
             onSelect={handleSelectWorkflow}
             onRename={(n) => onRename(wf.thread_id, n)}
           />
@@ -386,6 +495,12 @@ function ChildRow({
           )}
           {cpShort && (
             <span>{thread.checkpoint_count > 0 ? " · " : ""}@ {cpShort}…</span>
+          )}
+          {formatCreatedAt(thread.created_at) && (
+            <span>
+              {(thread.checkpoint_count > 0 || cpShort) ? " · " : ""}
+              {formatCreatedAt(thread.created_at)}
+            </span>
           )}
         </p>
       </div>

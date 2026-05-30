@@ -17,7 +17,6 @@ import InspectorPanel from "./components/InspectorPanel";
 import LoadingOverlay from "./components/LoadingOverlay";
 import ReplayTimeline from "./components/ReplayTimeline";
 import RunBar from "./components/RunBar";
-import RunModal from "./components/RunModal";
 import Sidebar from "./components/Sidebar";
 import TimelineDock from "./components/TimelineDock";
 import ViewModeToggle from "./components/ViewModeToggle";
@@ -48,7 +47,6 @@ export default function App() {
   const [forkTargetCheckpoint, setForkTargetCheckpoint] = useState<string | null>(null);
   const [forking, setForking] = useState(false);
   const [running, setRunning] = useState(false);
-  const [runModalOpen, setRunModalOpen] = useState(false);
   const [statusMsg, setStatusMsg] = useState<string | null>(null);
   const [autoSelectLast, setAutoSelectLast] = useState(false);
   const urlReady = useRef(false);
@@ -111,6 +109,16 @@ export default function App() {
     },
     [],
   );
+
+  const goHome = useCallback(() => {
+    setSelectedThread(null);
+    setSelectedCheckpoint(null);
+    setTab("state");
+    setStatusMsg(null);
+    setForkModalOpen(false);
+    setForkTargetCheckpoint(null);
+    window.history.pushState({}, "", "/");
+  }, []);
 
   const navigate = useCallback(
     (threadId: string, stepId?: string | null, view?: ViewTab, push = false) => {
@@ -371,33 +379,6 @@ export default function App() {
     }
   }, [selectedThread, capabilities.run_enabled, refreshAll, showStatus, navigateToThread, syncUrl]);
 
-  const handleRunWithInstruction = useCallback(
-    async (instruction: string) => {
-      if (!selectedThread) return;
-      setRunning(true);
-      setRunModalOpen(false);
-      try {
-        const res = await api.restartThread(selectedThread, {
-          from_step: 0,
-          instruction: instruction.trim() || undefined,
-        });
-        await refreshAll();
-        if (res.status === "completed") {
-          navigateToThread(res.thread_id);
-          syncUrl({ thread: res.thread_id, step: null, view: "state" }, true);
-          showStatus(`Re-run completed: ${res.steps_executed} steps`);
-        } else {
-          showStatus(res.error || "Re-run failed");
-        }
-      } catch (e) {
-        alert(`Re-run failed: ${e}`);
-      } finally {
-        setRunning(false);
-      }
-    },
-    [selectedThread, refreshAll, showStatus, navigateToThread, syncUrl],
-  );
-
   const busy = forking || running;
 
   const jumpToLatestStep = useCallback(() => {
@@ -437,16 +418,30 @@ export default function App() {
           loading={threadsLoading}
           onSelect={handleSelectThread}
           onRename={handleRename}
+          onHome={goHome}
         />
 
         <div className="flex-1 flex flex-col min-w-0">
           <header className="shrink-0 border-b border-[var(--border)] bg-[var(--bg-elevated)]">
             <div className="flex items-center gap-4 px-4 py-2.5 min-h-[48px]">
-              <p className="text-[14px] font-medium text-[var(--text-primary)] truncate min-w-[120px] max-w-[200px]">
-                {selectedThreadMeta
-                  ? selectedThreadMeta.display_name || selectedThreadMeta.thread_id
-                  : "Select an execution"}
-              </p>
+              <div className="flex items-center gap-2 min-w-[120px] max-w-[240px] truncate">
+                <p className="text-[14px] font-medium text-[var(--text-primary)] truncate">
+                  {selectedThreadMeta
+                    ? selectedThreadMeta.display_name || selectedThreadMeta.thread_id
+                    : "Select an execution"}
+                </p>
+                {selectedThreadMeta && selectedThreadMeta.thread_type !== "workflow" && (
+                  <span
+                    className={`shrink-0 text-[9px] uppercase tracking-wide font-medium px-1.5 py-0.5 rounded ${
+                      selectedThreadMeta.thread_type === "branch"
+                        ? "text-[var(--fork)] bg-[var(--fork)]/10"
+                        : "text-[var(--accent)] bg-[var(--accent)]/10"
+                    }`}
+                  >
+                    {selectedThreadMeta.thread_type === "branch" ? "branch" : "run"}
+                  </span>
+                )}
+              </div>
               {selectedThread && (
                 <ViewModeToggle mode={panel.viewMode} onChange={panel.setViewMode} />
               )}
@@ -605,13 +600,6 @@ export default function App() {
           setForkTargetCheckpoint(null);
         }}
         onSubmit={handleForkSubmit}
-      />
-
-      <RunModal
-        open={runModalOpen}
-        busy={running}
-        onClose={() => setRunModalOpen(false)}
-        onSubmit={handleRunWithInstruction}
       />
 
       <LoadingOverlay show={busy} />

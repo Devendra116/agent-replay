@@ -230,6 +230,7 @@ class DivergenceReport:
     diverged_steps: int
     steps: list[StepComparison] = field(default_factory=list)
     error: str | None = None
+    replay_thread_id: str | None = None
 
     @property
     def passed(self) -> bool:
@@ -417,6 +418,56 @@ class ReplayRunner:
                 return bound
         return None
 
+    def _register_replay_thread(
+        self, replay_thread_id: str, source_thread_id: str, mode: str,
+    ) -> None:
+        """Insert replay thread into the threads table under the root workflow."""
+        from datetime import datetime, timezone
+
+        root = self._find_root_workflow(source_thread_id)
+        display_name = f"Replay ({mode}) · {source_thread_id[:20]}"
+        now = datetime.now(timezone.utc).isoformat()
+
+        cur = self._conn.cursor()
+        try:
+            cur.execute(
+                "INSERT OR IGNORE INTO threads "
+                "(thread_id, parent_id, thread_type, source_checkpoint_id, "
+                "display_name, created_at) "
+                "VALUES (?, ?, 'execution', NULL, ?, ?)",
+                (replay_thread_id, root, display_name, now),
+            )
+            self._conn.commit()
+        finally:
+            cur.close()
+
+    def _find_root_workflow(self, thread_id: str) -> str:
+        """Walk up the parent chain to find the root workflow thread."""
+        cur = self._conn.cursor()
+        try:
+            visited: set[str] = set()
+            current = thread_id
+            while current:
+                if current in visited:
+                    break
+                visited.add(current)
+                cur.execute(
+                    "SELECT parent_id, thread_type FROM threads "
+                    "WHERE thread_id = ?",
+                    (current,),
+                )
+                row = cur.fetchone()
+                if row is None:
+                    break
+                if row["thread_type"] == "workflow":
+                    return current
+                if row["parent_id"] is None:
+                    break
+                current = row["parent_id"]
+            return thread_id
+        finally:
+            cur.close()
+
     def _error_report(
         self, thread_id: str, mode: str, total: int, error: str,
     ) -> DivergenceReport:
@@ -489,6 +540,10 @@ class ReplayRunner:
         initial_messages = self._get_initial_messages(recorded_checkpoints)
         replay_thread_id = f"{thread_id}-replay-{mode}-{int(time.time())}"
 
+        # Register the replay thread so it appears in the sidebar
+        self._register_replay_thread(
+            replay_thread_id, thread_id, mode)
+
         try:
             replay_graph.invoke(
                 {"messages": initial_messages},
@@ -505,8 +560,10 @@ class ReplayRunner:
 
         # -- Compare ---------------------------------------------------
         replay_checkpoints = self._load_checkpoints(replay_thread_id)
-        return self._compare(
+        report = self._compare(
             thread_id, mode, recorded_checkpoints, replay_checkpoints)
+        report.replay_thread_id = replay_thread_id
+        return report
 
     # ------------------------------------------------------------------ #
     # Mode-specific model builders
