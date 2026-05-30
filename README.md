@@ -1,10 +1,32 @@
-# agent-replay
+<p align="center">
+  <img src="docs/logo.svg" alt="Agent Replay" width="80" height="80" />
+</p>
 
-Forkable deterministic replay engine for LangGraph agents.
+<h1 align="center">agent-replay</h1>
 
-Drop in a checkpointer, get a web UI showing every execution step, state
-diffs between steps, and a "fork from here" button. One line to integrate,
-zero behavior changes.
+<p align="center">
+  <strong>Time-travel debugging for LangGraph agents.</strong><br/>
+  Record every step. Replay without API calls. Fork from any checkpoint. Catch regressions before they ship.
+</p>
+
+<p align="center">
+  <a href="https://pypi.org/project/agent-replay/"><img src="https://img.shields.io/pypi/v/agent-replay.svg" alt="PyPI" /></a>
+  <a href="https://pypi.org/project/agent-replay/"><img src="https://img.shields.io/pypi/pyversions/agent-replay.svg" alt="Python" /></a>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-blue.svg" alt="License" /></a>
+</p>
+
+---
+
+## Why agent-replay?
+
+LLM agents are non-deterministic. A prompt tweak or model upgrade can silently break routing logic, and you only find out in production. **agent-replay** gives you a local, zero-config way to:
+
+- **See exactly what happened** — every LangGraph step stored in a single SQLite file with full state snapshots.
+- **Replay without burning tokens** — deterministic mode substitutes recorded LLM responses and tool outputs. No API calls, instant execution.
+- **Catch regressions** — regression mode sends real prompts to your LLM but uses recorded tool outputs. If the agent takes a different path, you'll know.
+- **Fork and explore** — branch from any checkpoint, tweak inputs, and re-run downstream steps.
+
+One `pip install`, one `.db` file, a built-in dashboard. No infrastructure.
 
 ## Install
 
@@ -12,134 +34,77 @@ zero behavior changes.
 pip install agent-replay
 ```
 
-## Quick Start
+Requires Python 3.10+.
 
-### 1. Add to your agent (one line)
+## Quick start
 
 ```python
-from agent_replay import ReplayCheckpointer
+from agent_replay import ReplayCheckpointer, ReplayCallbackHandler
 
-checkpointer = ReplayCheckpointer()          # creates ./replay.db
+checkpointer = ReplayCheckpointer(db_path="replay.db")
+handler = ReplayCallbackHandler("replay.db")
+
 graph = workflow.compile(checkpointer=checkpointer)
-graph.invoke({"messages": [...]}, {"configurable": {"thread_id": "run-1"}})
+graph.invoke(
+    {"messages": [("user", "What's the weather in Tokyo?")]},
+    {"configurable": {"thread_id": "run-1"}, "callbacks": [handler]},
+)
 ```
 
-### 2. View the dashboard
+Launch the dashboard:
 
 ```bash
-agent-replay dev
+agent-replay dev --db replay.db --graph my_agent:build_graph
+# → http://127.0.0.1:8777
 ```
-
-Open http://localhost:8777 — browse executions, inspect state at each step,
-view diffs, and fork from any point.
 
 ## Features
 
-- **Fork from any step** — click "Fork from here" in the dashboard or use
-  the SDK to create a new execution branch from any checkpoint.
-- **State diff visualization** — see exactly what changed between steps,
-  with special handling for LangChain message lists.
-- **One-line integration** — `ReplayCheckpointer()` is a standard
-  LangGraph checkpointer. No behavior changes to your agent.
-- **Works with all LangGraph agents** — `StateGraph`, `create_agent`,
-  `create_react_agent`, subgraphs, interrupts.
-
-## SDK API
-
-```python
-from agent_replay import (
-    ReplayCheckpointer,     # drop-in LangGraph checkpointer
-    ReplayCallbackHandler,  # optional: captures LLM/tool events
-    StateDiffEngine,        # compute diffs between states
-    ForkManager,            # create forks programmatically
-    serve,                  # launch dashboard server
-)
-```
-
-## Run forks from the dashboard
-
-Pass your compiled graph to the dashboard server and the UI gets **Run**
-and **Fork & Run** buttons:
-
-```bash
-# Via CLI — point --graph at a module:callable that returns a compiled graph
-agent-replay dev --db replay.db --graph my_agent:build_graph
-```
-
-```python
-# Or from code
-from agent_replay import serve
-graph = build_graph()  # your compiled LangGraph
-serve(db="replay.db", graph=graph)
-```
-
-Now in the dashboard you can:
-- **Run** — re-execute the selected thread from its latest checkpoint
-- **Fork with instruction** — branch from a step and steer the agent with a new message
-- **Fork & Run** — fork from the selected step *and* immediately run the new branch
-- **Rename** runs/forks in the sidebar for clearer labels
-- **Runs** and **Forks** are listed in separate panels (forks are always separate `thread_id`s in the DB)
-
-## Fork programmatically
-
-```python
-from agent_replay import ReplayCheckpointer
-from agent_replay.fork import ForkManager
-
-cp = ReplayCheckpointer()
-fm = ForkManager(cp.db_path, conn=cp._conn)
-
-fork_config = fm.fork(
-    source_thread="run-1",
-    checkpoint_id="<checkpoint-id>",
-)
-graph.invoke(None, fork_config)  # continues from that step
-```
+| Feature | Description |
+|---|---|
+| **Checkpoint timeline** | Every LangGraph step persisted to SQLite with full state and metadata |
+| **State diffs** | Message-level and tool-call diffs between any two steps |
+| **Fork** | Branch from any checkpoint and re-execute with modified inputs |
+| **Re-run / Restart** | Re-execute from step 0 or any mid-run checkpoint with current code |
+| **Deterministic replay** | Recorded LLM + tools — no API calls, instant verification |
+| **Regression replay** | Live LLM + recorded tools — detect routing drift after prompt changes |
+| **Built-in dashboard** | React UI for timeline visualization, diffs, forking, and replay |
 
 ## Examples
 
-The `examples/` directory has a Poetry project ready to go:
-
 ```bash
-cd examples
-poetry install
-poetry run python basic_agent.py        # no API keys needed
-poetry run agent-replay dev --db replay.db
-
-# Enable Run button in the dashboard:
+make install-dev
+cd examples && poetry install
+poetry run python basic_agent.py
 poetry run agent-replay dev --db replay.db --graph basic_agent:build_graph
 ```
 
-There's also a chat agent example with tools (requires an OpenAI key):
-
-```bash
-export OPENAI_API_KEY=sk-...
-poetry run python chat_agent.py
-poetry run agent-replay dev --db chat_replay.db --graph chat_agent:build_graph
-```
+See [`examples/`](examples/) for a basic state-machine agent and a chat agent with tools.
 
 ## Development
 
 ```bash
-# SDK
-cd packages/sdk
-pip install -e .
-
-# Dashboard (dev mode with hot reload)
-cd packages/dashboard
-npm install
-npm run dev      # proxies /api to localhost:8777
-
-# Build dashboard into SDK
-npm run build    # outputs to packages/sdk/agent_replay/static/
+make help          # available targets
+make install-dev   # editable SDK install with dev extras
+make lint          # ruff + dashboard typecheck
+make test          # pytest
+make build         # UI bundle + Python wheel
 ```
 
-## Architecture
+## Release
 
-```
-agent code  ──▶  ReplayCheckpointer  ──▶  SQLite (WAL mode)
-                                              ▲
-agent-replay dev  ──▶  FastAPI + React  ──────┘
-```
+Push a semver tag (`v0.1.0`, `v1.2.3`, …) → GitHub Actions builds the dashboard, packages the wheel, and publishes to PyPI via trusted publishing.
 
-Two processes, one SQLite file, zero coordination.
+See [`packages/sdk/PUBLISHING.md`](packages/sdk/PUBLISHING.md) for setup details.
+
+## Repo layout
+
+| Path | Description |
+|---|---|
+| [`packages/sdk/`](packages/sdk/) | Python package published to PyPI — full API reference in its [README](packages/sdk/README.md) |
+| [`packages/dashboard/`](packages/dashboard/) | React debugger UI (bundled into the wheel) |
+| [`examples/`](examples/) | Sample agents you can run immediately |
+
+## License
+
+MIT — see [LICENSE](LICENSE).
