@@ -119,10 +119,7 @@ report = ReplayRunner("replay.db", graph).replay("run-1", mode="regression")
 
 ## Examples
 
-See the [examples directory](https://github.com/devendra116/agent-replay-engine/tree/main/examples) for runnable agents:
-
-- **basic_agent.py** — minimal state-machine graph (no API keys needed)
-- **chat_agent.py** — LLM-powered chat agent with tools
+See the [examples directory](https://github.com/devendra116/agent-replay-engine/tree/main/examples) for a runnable chat agent with tools (`chat_agent.py`).
 
 ## Links
 

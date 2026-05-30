@@ -73,13 +73,17 @@ agent-replay dev --db replay.db --graph my_agent:build_graph
 ## Examples
 
 ```bash
-make install-dev
-cd examples && poetry install
-poetry run python basic_agent.py
-poetry run agent-replay dev --db replay.db --graph basic_agent:build_graph
+make examples
+cd examples
+cp .env.example .env   # OpenAI-compatible API key
+poetry run python chat_agent.py
+poetry run agent-replay dev --db chat_replay.db --graph chat_agent:build_graph
+# → http://127.0.0.1:8777
 ```
 
-See [`examples/`](examples/) for a basic state-machine agent and a chat agent with tools.
+Or from the repo root after the agent run: `make dev`.
+
+See [`examples/`](examples/) for a chat agent with tools and replay walkthrough.
 
 ## Development
 

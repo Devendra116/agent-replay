@@ -50,4 +50,4 @@ examples:
 	cd "$(EXAMPLES)" && poetry install
 
 dev:
-	cd "$(EXAMPLES)" && poetry run agent-replay dev --db replay.db --graph basic_agent:build_graph
+	cd "$(EXAMPLES)" && poetry run agent-replay dev --db chat_replay.db --graph chat_agent:build_graph
