@@ -5,24 +5,73 @@ build-backend = "hatchling.build"
 [project]
 name = "agent-replay"
 version = "0.1.0"
-description = "Forkable deterministic replay engine for LangGraph agents"
+description = "Time-travel debugging for LangGraph agents — record, replay, fork, and catch regressions from a single SQLite file."
+readme = "README.md"
 requires-python = ">=3.10"
-license = "MIT"
+license = { text = "MIT" }
+authors = [
+    { name = "Devendra", email = "chauhandevendra116@gmail.com" },
+]
+keywords = [
+    "langgraph",
+    "langchain",
+    "agents",
+    "replay",
+    "debugging",
+    "checkpoints",
+    "fork",
+    "sqlite",
+    "time-travel",
+    "deterministic",
+    "regression-testing",
+]
+classifiers = [
+    "Development Status :: 4 - Beta",
+    "Intended Audience :: Developers",
+    "License :: OSI Approved :: MIT License",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.10",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Topic :: Software Development :: Debuggers",
+    "Topic :: Scientific/Engineering :: Artificial Intelligence",
+    "Framework :: FastAPI",
+    "Typing :: Typed",
+]
 dependencies = [
     "langgraph>=0.2",
     "langgraph-checkpoint>=2.0",
     "langchain-core>=0.3",
     "fastapi>=0.110",
     "uvicorn[standard]>=0.27",
-    "deepdiff>=7.0",
     "click>=8.0",
+]
+
+[project.urls]
+Homepage = "https://github.com/devendra116/agent-replay-engine"
+Documentation = "https://github.com/devendra116/agent-replay-engine/blob/main/packages/sdk/README.md"
+Repository = "https://github.com/devendra116/agent-replay-engine"
+Issues = "https://github.com/devendra116/agent-replay-engine/issues"
+Changelog = "https://github.com/devendra116/agent-replay-engine/releases"
+
+[project.optional-dependencies]
+dev = [
+    "pytest>=8.0",
+    "ruff>=0.4",
+    "build>=1.0",
+    "twine>=5.0",
 ]
 
 [project.scripts]
 agent-replay = "agent_replay.cli:main"
 
+[tool.hatch.build]
+# Dashboard bundle is gitignored but must ship in the PyPI wheel.
+artifacts = ["agent_replay/static"]
+
 [tool.hatch.build.targets.wheel]
 packages = ["agent_replay"]
 
-[tool.hatch.build.targets.wheel.force-include]
-"agent_replay/static" = "agent_replay/static"
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["."]
