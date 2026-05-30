@@ -55,6 +55,10 @@ class RestartRequest(BaseModel):
     display_name: str | None = None
 
 
+class ReplayRequest(BaseModel):
+    mode: str = "deterministic"
+
+
 class LabelRequest(BaseModel):
     display_name: str
 
@@ -103,6 +107,32 @@ def create_app(
     fork_mgr = ForkManager(db_path, conn=conn)
     _graph = graph
 
+    def _find_root_workflow(tid: str) -> str:
+        """Walk up the parent chain to find the root workflow thread."""
+        cur = conn.cursor()
+        try:
+            visited: set[str] = set()
+            current = tid
+            while current:
+                if current in visited:
+                    break
+                visited.add(current)
+                cur.execute(
+                    "SELECT parent_id, thread_type FROM threads WHERE thread_id = ?",
+                    (current,),
+                )
+                row = cur.fetchone()
+                if row is None:
+                    break
+                if row["thread_type"] == "workflow":
+                    return current
+                if row["parent_id"] is None:
+                    break
+                current = row["parent_id"]
+            return tid
+        finally:
+            cur.close()
+
     def _checkpoint_count(thread_id: str) -> int:
         cur = conn.cursor()
         try:
@@ -114,12 +144,14 @@ def create_app(
         finally:
             cur.close()
 
-    def _resolve_run_input(req: RunRequest | None) -> dict[str, Any] | None:
+    def _resolve_run_input(req: RunRequest | None) -> dict[str, Any]:
         if req is None:
-            return None
+            return {"messages": []}
         if req.instruction and req.instruction.strip():
             return {"messages": [("user", req.instruction.strip())]}
-        return req.input
+        if req.input:
+            return req.input
+        return {"messages": []}
 
     def _thread_row(t_row: dict[str, Any]) -> dict[str, Any]:
         """Build API response for a single thread from a threads table row."""
@@ -209,7 +241,7 @@ def create_app(
         return {"thread_id": thread_id, "display_name": req.display_name.strip()}
 
     @app.get("/api/threads/{thread_id}/steps")
-    def list_steps(thread_id: str):
+    def list_steps(thread_id: str, raw: bool = False):
         cur = conn.cursor()
         try:
             cur.execute(
@@ -239,6 +271,11 @@ def create_app(
                 "node_name": row["node_name"],
                 "step_index": row["step_index"],
             })
+
+        if not raw and len(steps) >= 2:
+            if steps[0].get("source") == "fork" and steps[1].get("source") == "input":
+                steps = [steps[0]] + steps[2:]
+
         return steps
 
     @app.get("/api/threads/{thread_id}/steps/{checkpoint_id}/state")
@@ -269,7 +306,7 @@ def create_app(
 
     @app.get("/api/threads/{thread_id}/diff/{checkpoint_a}/{checkpoint_b}")
     def get_diff(thread_id: str, checkpoint_a: str, checkpoint_b: str):
-        def _load_values(cid: str) -> dict[str, Any]:
+        def _load_raw_values(cid: str) -> dict[str, Any]:
             cur = conn.cursor()
             try:
                 cur.execute(
@@ -283,11 +320,12 @@ def create_app(
             if row is None:
                 raise HTTPException(404, f"Checkpoint {cid} not found")
             cp = _serde.loads_typed((row["type"], row["checkpoint"]))
-            return _safe_json(cp.get("channel_values", {}))
+            return cp.get("channel_values", {})
 
-        state_a = _load_values(checkpoint_a)
-        state_b = _load_values(checkpoint_b)
-        return StateDiffEngine.diff(state_a, state_b)
+        state_a = _load_raw_values(checkpoint_a)
+        state_b = _load_raw_values(checkpoint_b)
+        result = StateDiffEngine.diff(state_a, state_b)
+        return _safe_json(result)
 
     @app.post("/api/threads/{thread_id}/fork")
     def create_fork(thread_id: str, req: ForkRequest):
@@ -431,13 +469,15 @@ def create_app(
             exec_label = f"Run · {req.instruction.strip()[:40]}"
             input_summary = req.instruction.strip()[:200]
 
-        # Fork from the latest checkpoint as an execution thread
+        root_wf = _find_root_workflow(thread_id)
+
         try:
             fork_config = fork_mgr.fork(
                 source_thread=thread_id,
                 checkpoint_id=checkpoint_id,
                 thread_type="execution",
                 display_name=exec_label,
+                parent_id=root_wf,
             )
         except ValueError as exc:
             raise HTTPException(404, str(exc)) from exc
@@ -483,7 +523,8 @@ def create_app(
         count_after = _checkpoint_count(new_tid)
         completed_at = datetime.now(timezone.utc).isoformat()
 
-        if count_after <= count_before and not input_data:
+        has_new_input = bool(req and req.instruction and req.instruction.strip())
+        if count_after <= count_before and not has_new_input:
             status = "no_op"
             message = (
                 "Nothing new was recorded -- the agent already finished here. "
@@ -565,6 +606,48 @@ def create_app(
             "status": result.status,
             "steps_executed": result.steps_executed,
             "error": result.error,
+        }
+
+    @app.post("/api/threads/{thread_id}/replay")
+    def replay_thread(thread_id: str, req: ReplayRequest):
+        """Run a deterministic or regression replay against a recorded thread.
+
+        Returns a divergence report comparing the replayed execution
+        against the original recorded checkpoints.
+        """
+        if _graph is None:
+            raise HTTPException(
+                501,
+                "Replay requires a graph. Start with: "
+                "agent-replay dev --graph module:build_graph",
+            )
+
+        if req.mode not in ("deterministic", "regression"):
+            raise HTTPException(400, f"Invalid mode: {req.mode!r}. Use 'deterministic' or 'regression'.")
+
+        from agent_replay.replay import ReplayRunner
+
+        runner = ReplayRunner(db_path, _graph, conn=conn)
+        report = runner.replay(thread_id, mode=req.mode)
+
+        return {
+            "thread_id": report.thread_id,
+            "mode": report.mode,
+            "passed": report.passed,
+            "summary": report.summary(),
+            "total_steps": report.total_steps,
+            "matched_steps": report.matched_steps,
+            "diverged_steps": report.diverged_steps,
+            "error": report.error,
+            "steps": [
+                {
+                    "step_index": s.step_index,
+                    "node_name": s.node_name,
+                    "matched": s.matched,
+                    "differences": s.differences,
+                }
+                for s in report.steps
+            ],
         }
 
     @app.get("/api/threads/{thread_id}/steps-list")

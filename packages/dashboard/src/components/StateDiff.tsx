@@ -7,16 +7,98 @@ interface Props {
 
 function formatValue(v: unknown): string {
   if (v === null || v === undefined) return "null";
-  if (typeof v === "string") return `"${v}"`;
+  if (typeof v === "string") return v;
   if (typeof v === "object") {
     try {
-      const s = JSON.stringify(v, null, 2);
-      return s.length > 200 ? `${s.slice(0, 200)}…` : s;
+      return JSON.stringify(v, null, 2);
     } catch {
       return String(v);
     }
   }
   return String(v);
+}
+
+interface MessageData {
+  type?: string;
+  content?: string;
+  name?: string;
+  tool_call_id?: string;
+  tool_calls?: Array<{ name: string; args: Record<string, unknown> }>;
+}
+
+function MessageBubble({
+  msg,
+  variant,
+}: {
+  msg: MessageData;
+  variant: "added" | "removed" | "existing";
+}) {
+  const type = msg.type || "unknown";
+  const content = msg.content || "";
+  const toolCalls = msg.tool_calls || [];
+
+  const typeColor: Record<string, string> = {
+    human: "text-blue-400",
+    ai: "text-purple-400",
+    tool: "text-amber-400",
+    system: "text-gray-400",
+  };
+
+  const borderColor =
+    variant === "added"
+      ? "border-green-700/40 bg-green-950/15"
+      : variant === "removed"
+        ? "border-red-700/40 bg-red-950/15"
+        : "border-[var(--border)] bg-[var(--bg-code)]";
+
+  const prefix =
+    variant === "added" ? "+" : variant === "removed" ? "−" : " ";
+  const prefixColor =
+    variant === "added"
+      ? "text-green-400"
+      : variant === "removed"
+        ? "text-red-400"
+        : "text-[var(--text-faint)]";
+
+  return (
+    <div className={`rounded border ${borderColor} p-2 text-[11px]`}>
+      <div className="flex items-center gap-2 mb-1">
+        <span className={`font-bold text-[10px] ${prefixColor}`}>{prefix}</span>
+        <span className={`font-semibold uppercase text-[10px] tracking-wider ${typeColor[type] || "text-gray-400"}`}>
+          {type}
+        </span>
+        {msg.name && (
+          <span className="text-[var(--text-faint)] font-mono text-[10px]">
+            ({msg.name})
+          </span>
+        )}
+        {msg.tool_call_id && (
+          <span className="text-[var(--text-faint)] font-mono text-[10px]">
+            id:{msg.tool_call_id.slice(0, 12)}…
+          </span>
+        )}
+      </div>
+      {content && (
+        <pre className="whitespace-pre-wrap break-all text-[var(--text-secondary)] font-mono text-[11px] leading-relaxed max-h-40 overflow-y-auto">
+          {content}
+        </pre>
+      )}
+      {toolCalls.length > 0 && (
+        <div className="mt-1.5 space-y-1">
+          {toolCalls.map((tc, i) => (
+            <div key={i} className="rounded bg-[var(--bg-base)] px-2 py-1 text-[10px] font-mono">
+              <span className="text-amber-400">{tc.name}</span>
+              <span className="text-[var(--text-faint)]">(</span>
+              <span className="text-[var(--text-secondary)]">
+                {JSON.stringify(tc.args)}
+              </span>
+              <span className="text-[var(--text-faint)]">)</span>
+            </div>
+          ))}
+        </div>
+      )}
+    </div>
+  );
 }
 
 function DiffLine({
@@ -54,10 +136,63 @@ function DiffLine({
         {value !== undefined && (
           <>
             <span className="text-[var(--text-faint)]"> = </span>
-            <span className="text-[#86efac]">{value}</span>
+            <span className="text-[#86efac] break-all">{value}</span>
           </>
         )}
       </span>
+    </div>
+  );
+}
+
+function MessagesDiff({ change }: { change: Record<string, unknown> }) {
+  const newMessages = (change.new_messages || []) as MessageData[];
+  const oldMessages = (change.old_messages || []) as MessageData[];
+  const added = (change.added || []) as MessageData[];
+  const isAppend = change.type === "messages_appended";
+  const existingCount = (change.existing_count as number) || 0;
+
+  return (
+    <div className="p-3 space-y-2">
+      <div className="flex items-center justify-between mb-2">
+        <span className="text-[11px] font-medium text-[var(--text-secondary)]">messages</span>
+        <span className="text-[10px] font-mono text-[var(--text-faint)]">
+          {oldMessages.length} → {newMessages.length}
+          {isAppend && (
+            <span className="text-green-400 ml-1">+{added.length} new</span>
+          )}
+        </span>
+      </div>
+
+      {isAppend ? (
+        <>
+          {existingCount > 0 && (
+            <div className="text-[10px] text-[var(--text-faint)] italic mb-1">
+              {existingCount} existing message{existingCount !== 1 ? "s" : ""} unchanged
+            </div>
+          )}
+          {added.map((msg, i) => (
+            <MessageBubble key={`a-${i}`} msg={msg} variant="added" />
+          ))}
+        </>
+      ) : (
+        <div className="space-y-1.5">
+          {(() => {
+            const maxLen = Math.max(oldMessages.length, newMessages.length);
+            const items = [];
+            for (let i = 0; i < maxLen; i++) {
+              const om = oldMessages[i];
+              const nm = newMessages[i];
+              if (om && nm && JSON.stringify(om) === JSON.stringify(nm)) {
+                items.push(<MessageBubble key={`e-${i}`} msg={nm} variant="existing" />);
+              } else {
+                if (om) items.push(<MessageBubble key={`r-${i}`} msg={om} variant="removed" />);
+                if (nm) items.push(<MessageBubble key={`a-${i}`} msg={nm} variant="added" />);
+              }
+            }
+            return items;
+          })()}
+        </div>
+      )}
     </div>
   );
 }
@@ -120,34 +255,31 @@ export default function StateDiff({ diff, loading }: Props) {
 
         {changedKeys.map((k) => {
           const change = (diff.changed as Record<string, Record<string, unknown>>)[k];
-          if (change.type === "messages_appended") {
+          if (
+            change.type === "messages_appended" ||
+            change.type === "messages_changed"
+          ) {
             return (
-              <div key={`c-${k}`}>
-                <DiffLine prefix=" " fieldKey={k} variant="ctx" />
-                <DiffLine
-                  prefix="+"
-                  fieldKey="messages"
-                  value={`${(change as { count: number }).count} message(s) appended`}
-                  variant="add"
-                />
-              </div>
+              <MessagesDiff key={`c-${k}`} change={change} />
             );
           }
           return (
-            <div key={`c-${k}`}>
-              <DiffLine prefix=" " fieldKey={k} variant="ctx" />
-              <DiffLine
-                prefix="−"
-                fieldKey={k}
-                value={formatValue(change.old)}
-                variant="change-old"
-              />
-              <DiffLine
-                prefix="+"
-                fieldKey={k}
-                value={formatValue(change.new)}
-                variant="change-new"
-              />
+            <div key={`c-${k}`} className="p-3">
+              <div className="text-[11px] font-medium text-[var(--text-secondary)] mb-2">{k}</div>
+              <div className="space-y-1">
+                <div className="rounded border border-red-700/30 bg-red-950/10 p-2">
+                  <span className="text-red-400 font-bold text-[10px] mr-1">−</span>
+                  <pre className="inline whitespace-pre-wrap break-all text-[11px] font-mono text-[var(--text-secondary)]">
+                    {formatValue(change.old)}
+                  </pre>
+                </div>
+                <div className="rounded border border-green-700/30 bg-green-950/10 p-2">
+                  <span className="text-green-400 font-bold text-[10px] mr-1">+</span>
+                  <pre className="inline whitespace-pre-wrap break-all text-[11px] font-mono text-[var(--text-secondary)]">
+                    {formatValue(change.new)}
+                  </pre>
+                </div>
+              </div>
             </div>
           );
         })}

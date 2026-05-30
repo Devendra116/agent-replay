@@ -104,6 +104,15 @@ def dev(db: str, port: int, host: str, graph: str | None) -> None:
 @click.option("--from-last", "from_last", is_flag=True, default=False, help="Restart from the last checkpoint.")
 @click.option("--instruction", default=None, help="Inject a new user instruction for the restarted run.")
 @click.option("--list-steps", "list_steps", is_flag=True, default=False, help="List steps for the given thread and exit.")
+@click.option(
+    "--mode",
+    type=click.Choice(["restart", "deterministic", "regression"]),
+    default="restart",
+    show_default=True,
+    help="Replay mode: restart (re-run with current code), "
+    "deterministic (replay with recorded LLM/tool responses), "
+    "regression (current code + recorded responses, detect divergence).",
+)
 def replay(
     db: str,
     graph: str,
@@ -112,18 +121,25 @@ def replay(
     from_last: bool,
     instruction: str | None,
     list_steps: bool,
+    mode: str,
 ) -> None:
-    """Restart a workflow from any recorded checkpoint.
+    """Replay or restart a workflow from any recorded checkpoint.
 
-    Re-runs the graph from a saved state using your current code.
-    The original thread is never modified -- a new execution thread is created.
+    Modes:
+
+      restart      Re-run with current code from a checkpoint (default)
+
+      deterministic  Replay with recorded LLM/tool responses -- verifies
+                     identical execution
+
+      regression   Current code + recorded LLM/tool responses -- detects
+                   where code changes cause different behavior
     """
-    from agent_replay.restart import RestartEngine
-
     compiled_graph = _import_graph(graph)
-    engine = RestartEngine(db, compiled_graph)
 
     if not thread_id:
+        from agent_replay.restart import RestartEngine
+        engine = RestartEngine(db, compiled_graph)
         threads = engine.list_threads()
         if not threads:
             click.echo("No workflow threads found in the database.")
@@ -138,6 +154,8 @@ def replay(
         return
 
     if list_steps:
+        from agent_replay.restart import RestartEngine
+        engine = RestartEngine(db, compiled_graph)
         steps = engine.list_steps(thread_id)
         if not steps:
             click.echo(f"No steps found for thread {thread_id!r}.")
@@ -148,7 +166,32 @@ def replay(
         click.echo(f"\nUse --from-step <index> to restart from a step.")
         return
 
+    # -- deterministic / regression modes ----------------------------------
+    if mode in ("deterministic", "regression"):
+        from agent_replay.replay import ReplayRunner
+
+        click.echo(f"Replaying {thread_id} in {mode} mode…")
+        runner = ReplayRunner(db, compiled_graph)
+        report = runner.replay(thread_id, mode=mode)
+
+        click.echo()
+        if report.passed:
+            click.secho(f"  ✓ {report.summary()}", fg="green", bold=True)
+        elif report.error:
+            click.secho(f"  ✗ {report.summary()}", fg="red", bold=True)
+        else:
+            click.secho(f"  ⚠ {report.summary()}", fg="yellow", bold=True)
+            for step in report.steps:
+                if not step.matched:
+                    click.echo(f"\n    Step {step.step_index} ({step.node_name}):")
+                    for diff in step.differences:
+                        click.echo(f"      - {diff}")
+        return
+
+    # -- restart mode (default) -------------------------------------------
     if from_step is None and not from_last:
+        from agent_replay.restart import RestartEngine
+        engine = RestartEngine(db, compiled_graph)
         steps = engine.list_steps(thread_id)
         if not steps:
             click.echo(f"No steps found for thread {thread_id!r}.")
@@ -159,16 +202,23 @@ def replay(
         click.echo(f"\nUse --from-step <index> or --from-last to restart.")
         return
 
+    from agent_replay.restart import RestartEngine
+    engine = RestartEngine(db, compiled_graph)
+
     click.echo(f"Restarting {thread_id} from step {from_step if from_step is not None else 'last'}…")
     if instruction:
         click.echo(f"  instruction: {instruction}")
 
-    result = engine.restart(
-        thread_id,
-        from_step=from_step,
-        from_last=from_last,
-        instruction=instruction,
-    )
+    try:
+        result = engine.restart(
+            thread_id,
+            from_step=from_step,
+            from_last=from_last,
+            instruction=instruction,
+        )
+    except ValueError as exc:
+        click.secho(f"\n  ✗ {exc}", fg="red")
+        raise SystemExit(1)
 
     click.echo()
     if result.status == "completed":

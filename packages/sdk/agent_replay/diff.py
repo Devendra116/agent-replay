@@ -32,24 +32,68 @@ def _message_summary(msg: Any) -> dict[str, Any]:
     return {"type": "unknown", "content": str(msg)[:200]}
 
 
+def _full_message(msg: Any) -> dict[str, Any]:
+    """Produce a complete JSON-friendly representation of a message."""
+    if isinstance(msg, dict):
+        result: dict[str, Any] = {
+            "type": msg.get("type", "unknown"),
+            "content": str(msg.get("content", "")),
+        }
+        if msg.get("tool_calls"):
+            result["tool_calls"] = msg["tool_calls"]
+        if msg.get("name"):
+            result["name"] = msg["name"]
+        if msg.get("tool_call_id"):
+            result["tool_call_id"] = msg["tool_call_id"]
+        return result
+    if _is_message_like(msg):
+        result = {
+            "type": getattr(msg, "type", "unknown"),
+            "content": str(getattr(msg, "content", "")),
+        }
+        if hasattr(msg, "tool_calls") and msg.tool_calls:
+            result["tool_calls"] = [
+                {"name": tc.get("name", ""), "args": tc.get("args", {})}
+                if isinstance(tc, dict) else
+                {"name": getattr(tc, "name", ""), "args": getattr(tc, "args", {})}
+                for tc in msg.tool_calls
+            ]
+        if hasattr(msg, "name") and msg.name:
+            result["name"] = msg.name
+        if hasattr(msg, "tool_call_id") and msg.tool_call_id:
+            result["tool_call_id"] = msg.tool_call_id
+        return result
+    return {"type": "unknown", "content": str(msg)[:500]}
+
+
 def _diff_message_lists(
     old: list[Any], new: list[Any]
 ) -> dict[str, Any]:
-    """Optimised diff for append-only message channels.
+    """Full diff for message channels.
 
-    Since `add_messages` is an append reducer the common case is that *new*
-    is *old* with extra messages tacked on.  We detect that fast-path and
-    fall back to a generic list diff otherwise.
+    Returns all messages from both old and new with their full content,
+    marking which were added, removed, or changed.
     """
+    old_full = [_full_message(m) for m in old]
+    new_full = [_full_message(m) for m in new]
+
     if len(new) >= len(old) and new[: len(old)] == old:
-        added = [_message_summary(m) for m in new[len(old):]]
-        return {"type": "messages_appended", "added": added, "count": len(added)}
+        added = [_full_message(m) for m in new[len(old):]]
+        return {
+            "type": "messages_appended",
+            "added": added,
+            "count": len(added),
+            "existing_count": len(old),
+            "old_messages": old_full,
+            "new_messages": new_full,
+        }
 
     return {
         "type": "messages_changed",
         "old_count": len(old),
         "new_count": len(new),
-        "diff": str(DeepDiff(old, new, verbose_level=1)),
+        "old_messages": old_full,
+        "new_messages": new_full,
     }
 
 

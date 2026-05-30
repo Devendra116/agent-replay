@@ -45,14 +45,14 @@ export default function Sidebar({
 
     for (const t of threads) {
       if (t.thread_type === "workflow") continue;
-      const parentId = t.parent_id;
-      let resolved = parentId;
-      // Walk up to the root workflow for deeper nesting
-      if (resolved && !wfChildMap.has(resolved)) {
+      let resolved = t.parent_id;
+      const visited = new Set<string>();
+      while (resolved && !wfChildMap.has(resolved)) {
+        if (visited.has(resolved)) break;
+        visited.add(resolved);
         const parent = byId.get(resolved);
-        if (parent?.parent_id && wfChildMap.has(parent.parent_id)) {
-          resolved = parent.parent_id;
-        }
+        if (!parent?.parent_id) break;
+        resolved = parent.parent_id;
       }
       if (resolved && wfChildMap.has(resolved)) {
         const bucket = wfChildMap.get(resolved)!;

@@ -36,6 +36,7 @@ class ForkManager:
         checkpoint_ns: str = "",
         thread_type: str = "branch",
         display_name: str | None = None,
+        parent_id: str | None = None,
     ) -> RunnableConfig:
         """Fork from a checkpoint, creating a new thread.
 
@@ -85,12 +86,12 @@ class ForkManager:
                     fork_meta["forked_from_step"] = forked_from_step
                 meta_blob = json.dumps(fork_meta).encode("utf-8")
 
-                # Register thread in the threads table
+                effective_parent = parent_id or source_thread
                 cur.execute(
                     "INSERT INTO threads "
                     "(thread_id, parent_id, thread_type, source_checkpoint_id, display_name, created_at) "
                     "VALUES (?, ?, ?, ?, ?, ?)",
-                    (new_thread_id, source_thread, thread_type, checkpoint_id, display_name, now),
+                    (new_thread_id, effective_parent, thread_type, checkpoint_id, display_name, now),
                 )
 
                 # Insert forked checkpoint (no parent in the new thread)

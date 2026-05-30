@@ -104,9 +104,6 @@ export default function App() {
     [steps, selectedStepIndex],
   );
 
-  const needsInstructionToRun =
-    isChildThread && steps.length <= 1;
-
   const syncUrl = useCallback(
     (state: ReplayUrlState, push = false) => {
       if (push) pushReplayUrl(state);
@@ -349,28 +346,51 @@ export default function App() {
     ],
   );
 
-  const executeRun = useCallback(
-    async (instruction?: string) => {
+  const executeRerun = useCallback(async () => {
+    if (!selectedThread || !capabilities.run_enabled) {
+      showStatus("Re-run requires: agent-replay dev --graph your_module:build_graph");
+      return;
+    }
+    setRunning(true);
+    try {
+      const res = await api.restartThread(selectedThread, { from_step: 0 });
+      await refreshAll();
+      if (res.status === "completed") {
+        navigateToThread(res.thread_id);
+        syncUrl({ thread: res.thread_id, step: null, view: "state" }, true);
+        showStatus(`Re-run completed: ${res.steps_executed} steps`);
+      } else if (res.status === "failed") {
+        showStatus(`Re-run failed: ${res.error}`);
+      } else {
+        showStatus("No-op: workflow already finished. Use Fork to restart from a specific step.");
+      }
+    } catch (e) {
+      alert(`Re-run failed: ${e}`);
+    } finally {
+      setRunning(false);
+    }
+  }, [selectedThread, capabilities.run_enabled, refreshAll, showStatus, navigateToThread, syncUrl]);
+
+  const handleRunWithInstruction = useCallback(
+    async (instruction: string) => {
       if (!selectedThread) return;
       setRunning(true);
       setRunModalOpen(false);
       try {
-        const opts = instruction?.trim()
-          ? { instruction: instruction.trim() }
-          : undefined;
-        const res = await api.runThread(selectedThread, opts);
+        const res = await api.restartThread(selectedThread, {
+          from_step: 0,
+          instruction: instruction.trim() || undefined,
+        });
         await refreshAll();
-
-        if (res.status === "no_op") {
-          setRunModalOpen(true);
-          showStatus(formatRunStatus(res));
-        } else {
+        if (res.status === "completed") {
           navigateToThread(res.thread_id);
           syncUrl({ thread: res.thread_id, step: null, view: "state" }, true);
-          showStatus(formatRunStatus(res));
+          showStatus(`Re-run completed: ${res.steps_executed} steps`);
+        } else {
+          showStatus(res.error || "Re-run failed");
         }
       } catch (e) {
-        alert(`Run failed: ${e}`);
+        alert(`Re-run failed: ${e}`);
       } finally {
         setRunning(false);
       }
@@ -378,49 +398,7 @@ export default function App() {
     [selectedThread, refreshAll, showStatus, navigateToThread, syncUrl],
   );
 
-  const handleRunClick = useCallback(() => {
-    if (needsInstructionToRun) {
-      setRunModalOpen(true);
-      return;
-    }
-    void executeRun();
-  }, [needsInstructionToRun, executeRun]);
-
-  const handleRunWithInstruction = useCallback(
-    async (instruction: string) => {
-      await executeRun(instruction);
-    },
-    [executeRun],
-  );
-
   const busy = forking || running;
-
-  const handleRunSubmit = useCallback(
-    (instruction: string) => {
-      if (!selectedThread) return;
-      if (!capabilities.run_enabled) {
-        showStatus("Run requires: agent-replay dev --graph your_module:build_graph");
-        return;
-      }
-      if (needsInstructionToRun && !instruction.trim()) {
-        setRunModalOpen(true);
-        return;
-      }
-      if (instruction.trim()) {
-        void handleRunWithInstruction(instruction.trim());
-      } else {
-        handleRunClick();
-      }
-    },
-    [
-      selectedThread,
-      capabilities.run_enabled,
-      needsInstructionToRun,
-      handleRunWithInstruction,
-      handleRunClick,
-      showStatus,
-    ],
-  );
 
   const jumpToLatestStep = useCallback(() => {
     if (steps.length > 0) {
@@ -477,13 +455,12 @@ export default function App() {
                   <RunBar
                     runEnabled={capabilities.run_enabled}
                     busy={busy}
-                    needsInstruction={needsInstructionToRun}
                     canFork={Boolean(selectedCheckpoint)}
                     forkStepLabel={
                       selectedStepNumber != null ? `step ${selectedStepNumber}` : undefined
                     }
-                    onRun={handleRunSubmit}
-                    onFork={openForkModal}
+                    onRun={executeRerun}
+                    onFork={() => openForkModal("")}
                   />
                 )}
               </div>
@@ -572,6 +549,15 @@ export default function App() {
                             childThreads={childThreadsOfSelected}
                             onSelectBranch={handleSelectBranch}
                             isChildThread={isChildThread}
+                            threadId={selectedThread!}
+                            runEnabled={capabilities.run_enabled}
+                            onRestarted={(newTid) => {
+                              void refreshAll().then(() => {
+                                navigateToThread(newTid);
+                                syncUrl({ thread: newTid, step: null, view: "state" }, true);
+                              });
+                            }}
+                            onStatus={showStatus}
                           />
                         ) : (
                           <InspectorEmpty

@@ -127,6 +127,43 @@ async function patch<T>(path: string, body: unknown): Promise<T> {
   return res.json();
 }
 
+export interface RestartResponse {
+  thread_id: string;
+  source_thread_id: string;
+  source_step: number;
+  source_checkpoint_id: string;
+  execution_id: string;
+  status: string;
+  steps_executed: number;
+  error: string | null;
+}
+
+export interface StepComparison {
+  step_index: number;
+  node_name: string | null;
+  matched: boolean;
+  differences: string[];
+}
+
+export interface ReplayReport {
+  thread_id: string;
+  mode: string;
+  passed: boolean;
+  summary: string;
+  total_steps: number;
+  matched_steps: number;
+  diverged_steps: number;
+  error: string | null;
+  steps: StepComparison[];
+}
+
+export interface StepInfo {
+  index: number;
+  checkpoint_id: string;
+  node_name: string;
+  step: number | null;
+}
+
 export const api = {
   listThreads: (threadType?: ThreadType) =>
     get<ThreadSummary[]>(threadType ? `/threads?thread_type=${threadType}` : "/threads"),
@@ -157,4 +194,18 @@ export const api = {
       input: opts?.input,
       instruction: opts?.instruction,
     }),
+  restartThread: (
+    threadId: string,
+    opts: {
+      from_step?: number;
+      from_checkpoint?: string;
+      from_last?: boolean;
+      instruction?: string;
+      display_name?: string;
+    },
+  ) => post<RestartResponse>(`/threads/${threadId}/restart`, opts),
+  replayThread: (threadId: string, mode: "deterministic" | "regression") =>
+    post<ReplayReport>(`/threads/${threadId}/replay`, { mode }),
+  listStepsForRestart: (threadId: string) =>
+    get<StepInfo[]>(`/threads/${threadId}/steps-list`),
 };

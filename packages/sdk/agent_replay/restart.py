@@ -58,6 +58,32 @@ class RestartEngine:
         self._conn = conn or get_connection(db_path)
         self._fork_mgr = ForkManager(db_path, conn=self._conn)
 
+    def _find_root_workflow(self, thread_id: str) -> str:
+        """Walk up the parent chain to find the root workflow thread."""
+        cur = self._conn.cursor()
+        try:
+            visited: set[str] = set()
+            current = thread_id
+            while current:
+                if current in visited:
+                    break
+                visited.add(current)
+                cur.execute(
+                    "SELECT parent_id, thread_type FROM threads WHERE thread_id = ?",
+                    (current,),
+                )
+                row = cur.fetchone()
+                if row is None:
+                    break
+                if row["thread_type"] == "workflow":
+                    return current
+                if row["parent_id"] is None:
+                    break
+                current = row["parent_id"]
+            return thread_id
+        finally:
+            cur.close()
+
     def _list_steps(self, thread_id: str) -> list[dict[str, Any]]:
         """Return checkpoints for a thread, ordered by checkpoint_id ASC."""
         cur = self._conn.cursor()
@@ -87,6 +113,28 @@ class RestartEngine:
             return int(cur.fetchone()["cnt"])
         finally:
             cur.close()
+
+    def _load_checkpoint_state(self, thread_id: str, checkpoint_id: str) -> dict[str, Any]:
+        """Load full state from a checkpoint for replay input."""
+        from langgraph.checkpoint.serde.jsonplus import JsonPlusSerializer
+        serde = JsonPlusSerializer()
+
+        cur = self._conn.cursor()
+        try:
+            cur.execute(
+                "SELECT type, checkpoint FROM checkpoints "
+                "WHERE thread_id = ? AND checkpoint_id = ?",
+                (thread_id, checkpoint_id),
+            )
+            row = cur.fetchone()
+        finally:
+            cur.close()
+
+        if row is None:
+            return {}
+
+        cp = serde.loads_typed((row["type"], row["checkpoint"]))
+        return cp.get("channel_values", {})
 
     def _resolve_checkpoint(
         self,
@@ -163,19 +211,36 @@ class RestartEngine:
             if instruction:
                 display_name = f"Restart · {instruction.strip()[:40]}"
 
-        fork_config = self._fork_mgr.fork(
-            source_thread=thread_id,
-            checkpoint_id=checkpoint_id,
-            thread_type="execution",
-            display_name=display_name,
-        )
+        state = self._load_checkpoint_state(thread_id, checkpoint_id)
+        messages = state.get("messages", [])
+        if not messages:
+            steps = self._list_steps(thread_id)
+            for s in steps:
+                st = self._load_checkpoint_state(thread_id, s["checkpoint_id"])
+                msgs = st.get("messages", [])
+                if msgs:
+                    messages = msgs
+                    break
 
-        new_tid = fork_config["configurable"]["thread_id"]
+        if instruction and instruction.strip():
+            messages = list(messages) + [("user", instruction.strip())]
+
+        input_data: dict[str, Any] = {"messages": messages}
+
+        new_tid = f"{thread_id}-restart-{str(uuid6())}"
         execution_id = str(uuid6())
         now = datetime.now(timezone.utc).isoformat()
+        root_parent = self._find_root_workflow(thread_id)
 
         cur = self._conn.cursor()
         try:
+            cur.execute(
+                "INSERT INTO threads "
+                "(thread_id, parent_id, thread_type, source_checkpoint_id, "
+                "display_name, created_at) "
+                "VALUES (?, ?, 'execution', ?, ?, ?)",
+                (new_tid, root_parent, checkpoint_id, display_name, now),
+            )
             cur.execute(
                 "INSERT INTO executions "
                 "(execution_id, thread_id, status, input_summary, "
@@ -194,14 +259,18 @@ class RestartEngine:
         finally:
             cur.close()
 
-        input_data = None
-        if instruction and instruction.strip():
-            input_data = {"messages": [("user", instruction.strip())]}
+        from agent_replay.checkpointer import ReplayCheckpointer
+        restart_checkpointer = ReplayCheckpointer(db_path=self.db_path)
+
+        original_checkpointer = self.graph.checkpointer
+        self.graph.checkpointer = restart_checkpointer
+
+        run_config = {"configurable": {"thread_id": new_tid}}
 
         count_before = self._checkpoint_count(new_tid)
 
         try:
-            raw_result = self.graph.invoke(input_data, fork_config)
+            raw_result = self.graph.invoke(input_data, run_config)
         except Exception as exc:
             self._record_completion(
                 execution_id, "failed", count_before, count_before,
@@ -216,10 +285,13 @@ class RestartEngine:
                 error=str(exc)[:500],
                 execution_id=execution_id,
             )
+        finally:
+            self.graph.checkpointer = original_checkpointer
 
         count_after = self._checkpoint_count(new_tid)
 
-        if count_after <= count_before and not input_data:
+        has_new_input = bool(instruction and instruction.strip())
+        if count_after <= count_before and not has_new_input:
             status = "no_op"
         else:
             status = "completed"

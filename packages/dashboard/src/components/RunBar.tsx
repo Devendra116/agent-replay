@@ -1,55 +1,25 @@
-import { useState } from "react";
-
 interface Props {
   runEnabled: boolean;
   busy: boolean;
-  needsInstruction: boolean;
   canFork: boolean;
   forkStepLabel?: string;
-  onRun: (instruction: string) => void;
-  onFork: (instruction: string) => void;
+  onRun: () => void;
+  onFork: () => void;
 }
 
 export default function RunBar({
   runEnabled,
   busy,
-  needsInstruction,
   canFork,
   forkStepLabel,
   onRun,
   onFork,
 }: Props) {
-  const [input, setInput] = useState("");
-
-  const submitRun = () => {
-    const instruction = input.trim();
-    if (needsInstruction && !instruction) return;
-    onRun(instruction);
-  };
-
   return (
-    <div className="flex items-stretch gap-2 min-w-0 flex-1 max-w-3xl">
-      <input
-        type="text"
-        value={input}
-        onChange={(e) => setInput(e.target.value)}
-        onKeyDown={(e) => {
-          if (e.key === "Enter" && !e.shiftKey) {
-            e.preventDefault();
-            submitRun();
-          }
-        }}
-        placeholder={
-          needsInstruction
-            ? "Instruction required to continue this branch…"
-            : "Additional input for run or fork (optional)"
-        }
-        disabled={busy}
-        className="input flex-1 min-w-0 text-[14px] py-2"
-      />
+    <div className="flex items-stretch gap-2 min-w-0">
       <button
         type="button"
-        onClick={() => onFork(input.trim())}
+        onClick={onFork}
         disabled={busy || !canFork}
         className={
           canFork
@@ -64,20 +34,20 @@ export default function RunBar({
             : "Select a step on the graph or timeline to fork"
         }
       >
-        {busy ? "…" : "⑂ Fork"}
+        {busy ? "…" : `⑂ Fork${forkStepLabel ? ` @ ${forkStepLabel}` : ""}`}
       </button>
       <button
         type="button"
-        onClick={submitRun}
-        disabled={busy || !runEnabled || (needsInstruction && !input.trim())}
+        onClick={onRun}
+        disabled={busy || !runEnabled}
         className="btn-primary shrink-0 px-5 text-[14px]"
         title={
           runEnabled
-            ? "Resume agent from latest checkpoint"
+            ? "Re-run workflow from the beginning with current code"
             : "Start server with --graph module:build_graph to enable run"
         }
       >
-        {busy ? "Working…" : "▶ Run"}
+        {busy ? "Working…" : "▶ Re-run"}
       </button>
     </div>
   );

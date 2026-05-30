@@ -9,10 +9,11 @@ import {
 } from "../utils/stepKind";
 import { extractIo, estimateTokens } from "../utils/extractIo";
 import BranchList from "./BranchList";
+import ReplayPanel from "./ReplayPanel";
 import StateDiff from "./StateDiff";
 import StepDetail from "./StepDetail";
 
-type InspectorTab = ViewTab | "io" | "prompt" | "branches";
+type InspectorTab = ViewTab | "io" | "prompt" | "branches" | "replay";
 
 interface Props {
   step: Step;
@@ -30,6 +31,10 @@ interface Props {
   childThreads: ThreadSummary[];
   onSelectBranch: (targetThreadId: string) => void;
   isChildThread?: boolean;
+  threadId: string;
+  runEnabled: boolean;
+  onRestarted: (newThreadId: string) => void;
+  onStatus: (msg: string) => void;
 }
 
 function CodeBlock({ value }: { value: unknown }) {
@@ -60,6 +65,10 @@ export default function InspectorPanel({
   childThreads,
   onSelectBranch,
   isChildThread = false,
+  threadId,
+  runEnabled,
+  onRestarted,
+  onStatus,
 }: Props) {
   const [inspectorTab, setInspectorTab] = useState<InspectorTab>(tab);
 
@@ -86,6 +95,7 @@ export default function InspectorPanel({
     { id: "branches", label: "Branches", badge: branchCount || undefined },
     { id: "io", label: "I/O" },
     { id: "prompt", label: "Prompt" },
+    { id: "replay", label: "Replay" },
   ];
 
   return (
@@ -210,6 +220,16 @@ export default function InspectorPanel({
             threads={childThreads}
             selectedCheckpointId={step.checkpoint_id}
             onSelectBranch={onSelectBranch}
+          />
+        )}
+        {inspectorTab === "replay" && (
+          <ReplayPanel
+            threadId={threadId}
+            step={step}
+            stepIndex={stepIndex}
+            runEnabled={runEnabled}
+            onRestarted={onRestarted}
+            onStatus={onStatus}
           />
         )}
       </div>
