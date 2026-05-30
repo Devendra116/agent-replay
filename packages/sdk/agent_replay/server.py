@@ -12,6 +12,7 @@ enabled that resumes execution from the thread's latest checkpoint.
 from __future__ import annotations
 
 import json
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
@@ -19,6 +20,7 @@ from fastapi import FastAPI, HTTPException, Query
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
+from langgraph.checkpoint.base import uuid6
 from langgraph.checkpoint.serde.jsonplus import JsonPlusSerializer
 from langgraph.graph.state import CompiledStateGraph
 from pydantic import BaseModel
@@ -43,6 +45,14 @@ class ForkRequest(BaseModel):
 class RunRequest(BaseModel):
     input: dict[str, Any] | None = None
     instruction: str | None = None
+
+
+class RestartRequest(BaseModel):
+    from_step: int | None = None
+    from_checkpoint: str | None = None
+    from_last: bool = False
+    instruction: str | None = None
+    display_name: str | None = None
 
 
 class LabelRequest(BaseModel):
@@ -80,19 +90,8 @@ def create_app(
     db_path: str = "replay.db",
     graph: CompiledStateGraph | None = None,
 ) -> FastAPI:
-    """Build and return the FastAPI application.
-
-    Parameters
-    ----------
-    db_path:
-        Path to the SQLite database file.
-    graph:
-        Optional compiled LangGraph graph.  When provided, the server
-        exposes ``POST /api/threads/{thread_id}/run`` which resumes
-        execution from a thread's latest checkpoint — making forks
-        runnable directly from the dashboard.
-    """
-    app = FastAPI(title="agent-replay", version="0.1.0")
+    """Build and return the FastAPI application."""
+    app = FastAPI(title="agent-replay", version="0.2.0")
     app.add_middleware(
         CORSMiddleware,
         allow_origins=["*"],
@@ -122,7 +121,9 @@ def create_app(
             return {"messages": [("user", req.instruction.strip())]}
         return req.input
 
-    def _thread_row(tid: str, labels: dict[str, str], fork_targets: set[str]) -> dict[str, Any]:
+    def _thread_row(t_row: dict[str, Any]) -> dict[str, Any]:
+        """Build API response for a single thread from a threads table row."""
+        tid = t_row["thread_id"]
         cur = conn.cursor()
         try:
             cur.execute(
@@ -148,12 +149,15 @@ def create_app(
 
         return {
             "thread_id": tid,
-            "display_name": labels.get(tid),
-            "is_fork": tid in fork_targets,
+            "parent_id": t_row["parent_id"],
+            "thread_type": t_row["thread_type"],
+            "display_name": t_row["display_name"],
+            "source_checkpoint_id": t_row["source_checkpoint_id"],
             "checkpoint_count": cnt,
             "latest_checkpoint_id": latest["checkpoint_id"] if latest else None,
             "latest_step": meta.get("step"),
             "latest_source": meta.get("source"),
+            "created_at": t_row["created_at"],
         }
 
     # ------------------------------------------------------------------ #
@@ -165,39 +169,33 @@ def create_app(
         return {"run_enabled": _graph is not None}
 
     @app.get("/api/threads")
-    def list_threads():
+    def list_threads(thread_type: str | None = None):
         cur = conn.cursor()
         try:
-            cur.execute(
-                "SELECT DISTINCT thread_id FROM checkpoints ORDER BY thread_id"
-            )
-            threads = [row["thread_id"] for row in cur.fetchall()]
+            if thread_type:
+                cur.execute(
+                    "SELECT thread_id, parent_id, thread_type, source_checkpoint_id, "
+                    "display_name, created_at FROM threads "
+                    "WHERE thread_type = ? ORDER BY created_at",
+                    (thread_type,),
+                )
+            else:
+                cur.execute(
+                    "SELECT thread_id, parent_id, thread_type, source_checkpoint_id, "
+                    "display_name, created_at FROM threads ORDER BY created_at"
+                )
+            rows = [dict(r) for r in cur.fetchall()]
         finally:
             cur.close()
 
-        labels = get_all_labels(conn)
-        fork_targets = fork_mgr.get_fork_targets()
-        return [_thread_row(tid, labels, fork_targets) for tid in threads]
-
-    @app.get("/api/forks")
-    def list_all_forks():
-        labels = get_all_labels(conn)
-        forks = fork_mgr.list_all_forks()
-        enriched = []
-        for f in forks:
-            enriched.append({
-                **f,
-                "source_display_name": labels.get(f["source_thread_id"]),
-                "target_display_name": labels.get(f["target_thread_id"]),
-            })
-        return enriched
+        return [_thread_row(r) for r in rows]
 
     @app.patch("/api/threads/{thread_id}/label")
     def rename_thread(thread_id: str, req: LabelRequest):
         cur = conn.cursor()
         try:
             cur.execute(
-                "SELECT 1 FROM checkpoints WHERE thread_id = ? LIMIT 1",
+                "SELECT 1 FROM threads WHERE thread_id = ? LIMIT 1",
                 (thread_id,),
             )
             if cur.fetchone() is None:
@@ -298,13 +296,13 @@ def create_app(
                 source_thread=thread_id,
                 checkpoint_id=req.checkpoint_id,
                 new_thread_id=req.new_thread_id,
+                thread_type="branch",
+                display_name=req.display_name,
             )
         except ValueError as exc:
             raise HTTPException(404, str(exc)) from exc
 
         new_tid = config["configurable"]["thread_id"]
-        if req.display_name:
-            set_label(conn, new_tid, req.display_name)
 
         payload: dict[str, Any] = {
             "config": config,
@@ -350,22 +348,61 @@ def create_app(
 
         return payload
 
-    @app.get("/api/threads/{thread_id}/forks")
-    def list_forks(thread_id: str):
-        return fork_mgr.list_forks(thread_id)
+    @app.get("/api/threads/{thread_id}/branches")
+    def list_branches(thread_id: str):
+        return fork_mgr.list_branches(thread_id)
+
+    @app.get("/api/threads/{thread_id}/executions")
+    def list_executions(thread_id: str):
+        """List executions for a thread (children with thread_type='execution')."""
+        cur = conn.cursor()
+        try:
+            cur.execute(
+                "SELECT t.thread_id, t.parent_id, t.thread_type, t.source_checkpoint_id, "
+                "t.display_name, t.created_at, "
+                "e.execution_id, e.status, e.input_summary, e.error_message, "
+                "e.checkpoints_before, e.checkpoints_after, e.started_at, e.completed_at "
+                "FROM threads t "
+                "LEFT JOIN executions e ON t.thread_id = e.thread_id "
+                "WHERE t.parent_id = ? AND t.thread_type = 'execution' "
+                "ORDER BY t.created_at",
+                (thread_id,),
+            )
+            rows = cur.fetchall()
+        finally:
+            cur.close()
+
+        return [
+            {
+                "thread_id": r["thread_id"],
+                "parent_id": r["parent_id"],
+                "display_name": r["display_name"],
+                "source_checkpoint_id": r["source_checkpoint_id"],
+                "created_at": r["created_at"],
+                "execution_id": r["execution_id"],
+                "status": r["status"] or "pending",
+                "input_summary": r["input_summary"],
+                "error_message": r["error_message"],
+                "checkpoints_before": r["checkpoints_before"],
+                "checkpoints_after": r["checkpoints_after"],
+                "started_at": r["started_at"],
+                "completed_at": r["completed_at"],
+            }
+            for r in rows
+        ]
 
     @app.post("/api/threads/{thread_id}/run")
     def run_thread(thread_id: str, req: RunRequest | None = None):
         """Run the graph by forking the thread first, keeping the original immutable.
 
-        Creates a new "run" branch from the latest checkpoint, executes
+        Creates a new "execution" thread from the latest checkpoint, executes
         the graph on it, and returns the new thread.  The source thread
         is never modified.
         """
         if _graph is None:
             raise HTTPException(
                 501,
-                "Run is not available — the server was started without a graph. "
+                "Run is not available -- the server was started without a graph. "
                 "Pass your compiled graph to serve(graph=...) or use "
                 "agent-replay dev --graph module:factory.",
             )
@@ -386,56 +423,180 @@ def create_app(
 
         checkpoint_id = row["checkpoint_id"]
 
-        # Fork from the latest checkpoint → new thread
+        # Build display name for the execution
+        source_label = get_label(conn, thread_id) or thread_id[:10]
+        exec_label = f"Run · {source_label}"
+        input_summary = None
+        if req and req.instruction and req.instruction.strip():
+            exec_label = f"Run · {req.instruction.strip()[:40]}"
+            input_summary = req.instruction.strip()[:200]
+
+        # Fork from the latest checkpoint as an execution thread
         try:
             fork_config = fork_mgr.fork(
                 source_thread=thread_id,
                 checkpoint_id=checkpoint_id,
+                thread_type="execution",
+                display_name=exec_label,
             )
         except ValueError as exc:
             raise HTTPException(404, str(exc)) from exc
 
         new_tid = fork_config["configurable"]["thread_id"]
+        execution_id = str(uuid6())
+        now = datetime.now(timezone.utc).isoformat()
 
-        # Label the run branch
-        source_label = get_label(conn, thread_id) or thread_id[:10]
-        run_label = f"Run · {source_label}"
-        if req and req.instruction and req.instruction.strip():
-            run_label = f"Run · {req.instruction.strip()[:40]}"
-        set_label(conn, new_tid, run_label)
+        # Record execution as started
+        exec_cur = conn.cursor()
+        try:
+            exec_cur.execute(
+                "INSERT INTO executions "
+                "(execution_id, thread_id, status, input_summary, started_at) "
+                "VALUES (?, ?, 'running', ?, ?)",
+                (execution_id, new_tid, input_summary, now),
+            )
+            conn.commit()
+        finally:
+            exec_cur.close()
 
         input_data = _resolve_run_input(req)
         count_before = _checkpoint_count(new_tid)
+
         try:
             result = _graph.invoke(input_data, fork_config)
         except Exception as exc:
+            # Record failure
+            fail_cur = conn.cursor()
+            try:
+                fail_cur.execute(
+                    "UPDATE executions SET status = 'failed', error_message = ?, "
+                    "completed_at = ? WHERE execution_id = ?",
+                    (str(exc)[:500], datetime.now(timezone.utc).isoformat(), execution_id),
+                )
+                conn.commit()
+            finally:
+                fail_cur.close()
             raise HTTPException(
                 500, f"Graph execution failed: {exc}"
             ) from exc
+
         count_after = _checkpoint_count(new_tid)
+        completed_at = datetime.now(timezone.utc).isoformat()
 
         if count_after <= count_before and not input_data:
-            return {
-                "thread_id": new_tid,
-                "source_thread_id": thread_id,
-                "status": "no_op",
-                "checkpoints_before": count_before,
-                "checkpoints_after": count_after,
-                "message": (
-                    "Nothing new was recorded — the agent already finished here. "
-                    "Use Run with an instruction (e.g. 'try again, only Tokyo'), "
-                    "or fork from an earlier step before the final answer."
-                ),
-            }
+            status = "no_op"
+            message = (
+                "Nothing new was recorded -- the agent already finished here. "
+                "Use Run with an instruction (e.g. 'try again, only Tokyo'), "
+                "or fork from an earlier step before the final answer."
+            )
+        else:
+            status = "completed"
+            message = None
 
-        return {
+        # Update execution record
+        done_cur = conn.cursor()
+        try:
+            done_cur.execute(
+                "UPDATE executions SET status = ?, checkpoints_before = ?, "
+                "checkpoints_after = ?, completed_at = ? WHERE execution_id = ?",
+                (status, count_before, count_after, completed_at, execution_id),
+            )
+            conn.commit()
+        finally:
+            done_cur.close()
+
+        response: dict[str, Any] = {
             "thread_id": new_tid,
             "source_thread_id": thread_id,
-            "status": "completed",
+            "execution_id": execution_id,
+            "status": status,
             "checkpoints_before": count_before,
             "checkpoints_after": count_after,
-            "result": _safe_json(result),
         }
+        if message:
+            response["message"] = message
+        if status == "completed":
+            response["result"] = _safe_json(result)
+
+        return response
+
+    # ------------------------------------------------------------------ #
+    # Restart from checkpoint
+    # ------------------------------------------------------------------ #
+
+    @app.post("/api/threads/{thread_id}/restart")
+    def restart_thread(thread_id: str, req: RestartRequest):
+        """Restart a workflow from any checkpoint with current code.
+
+        Forks from the specified step/checkpoint and re-executes the graph.
+        The original thread is never modified.
+        """
+        if _graph is None:
+            raise HTTPException(
+                501,
+                "Restart requires a graph. Start with: "
+                "agent-replay dev --graph module:build_graph",
+            )
+
+        from agent_replay.restart import RestartEngine
+
+        engine = RestartEngine(db_path, _graph, conn=conn)
+        try:
+            result = engine.restart(
+                thread_id,
+                from_step=req.from_step,
+                from_checkpoint=req.from_checkpoint,
+                from_last=req.from_last,
+                instruction=req.instruction,
+                display_name=req.display_name,
+            )
+        except ValueError as exc:
+            raise HTTPException(404, str(exc)) from exc
+
+        refreshed_threads = list_threads()
+
+        return {
+            "thread_id": result.new_thread_id,
+            "source_thread_id": result.source_thread_id,
+            "source_step": result.source_step,
+            "source_checkpoint_id": result.source_checkpoint_id,
+            "execution_id": result.execution_id,
+            "status": result.status,
+            "steps_executed": result.steps_executed,
+            "error": result.error,
+        }
+
+    @app.get("/api/threads/{thread_id}/steps-list")
+    def list_steps_for_restart(thread_id: str):
+        """List steps with index info for the restart picker."""
+        cur = conn.cursor()
+        try:
+            cur.execute(
+                "SELECT c.checkpoint_id, c.metadata, "
+                "r.step_index, r.node_name "
+                "FROM checkpoints c "
+                "LEFT JOIN replay_meta r ON "
+                "  c.thread_id = r.thread_id AND c.checkpoint_ns = r.checkpoint_ns "
+                "  AND c.checkpoint_id = r.checkpoint_id "
+                "WHERE c.thread_id = ? AND c.checkpoint_ns = '' "
+                "ORDER BY c.checkpoint_id ASC",
+                (thread_id,),
+            )
+            rows = cur.fetchall()
+        finally:
+            cur.close()
+
+        steps = []
+        for i, row in enumerate(rows):
+            meta = json.loads(row["metadata"])
+            steps.append({
+                "index": i,
+                "checkpoint_id": row["checkpoint_id"],
+                "node_name": row["node_name"] or meta.get("source", "?"),
+                "step": meta.get("step"),
+            })
+        return steps
 
     # ------------------------------------------------------------------ #
     # Static dashboard files
@@ -447,7 +608,7 @@ def create_app(
 
         @app.get("/{full_path:path}")
         def serve_spa(full_path: str):
-            """Serve the SPA — any non-API path returns index.html."""
+            """Serve the SPA -- any non-API path returns index.html."""
             file_path = _STATIC_DIR / full_path
             if file_path.is_file():
                 return FileResponse(file_path)
@@ -462,14 +623,7 @@ def serve(
     host: str = "127.0.0.1",
     graph: CompiledStateGraph | None = None,
 ) -> None:
-    """Launch the dashboard server (blocking).
-
-    Parameters
-    ----------
-    graph:
-        Optional compiled graph.  When provided, the dashboard's "Run"
-        button becomes active, letting you execute forks from the UI.
-    """
+    """Launch the dashboard server (blocking)."""
     import uvicorn
 
     app = create_app(db, graph=graph)

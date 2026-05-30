@@ -21,9 +21,9 @@ export interface StepKindMeta {
 export function displayStepNumber(
   step: Step,
   index: number,
-  isForkThread = false,
+  isChildThread = false,
 ): number {
-  if (isForkThread || step.source === "fork") {
+  if (isChildThread || step.source === "fork") {
     return index + 1;
   }
   if (step.source === "input" || step.step === -1) {

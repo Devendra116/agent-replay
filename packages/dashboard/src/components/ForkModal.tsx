@@ -11,7 +11,7 @@ interface Props {
   stepIndex: number;
   state: StepState | null;
   initialInstruction?: string;
-  isForkThread?: boolean;
+  isChildThread?: boolean;
   runEnabled: boolean;
   onClose: () => void;
   onSubmit: (opts: {
@@ -31,7 +31,7 @@ export default function ForkModal({
   stepIndex,
   state,
   initialInstruction = "",
-  isForkThread = false,
+  isChildThread = false,
   runEnabled,
   onClose,
   onSubmit,
@@ -57,7 +57,7 @@ export default function ForkModal({
 
   if (!open || !step) return null;
 
-  const stepNum = displayStepNumber(step, stepIndex, isForkThread);
+  const stepNum = displayStepNumber(step, stepIndex, isChildThread);
   const checkpointShort = step.checkpoint_id.slice(0, 12);
 
   const tabs: { id: ForkTab; label: string }[] = [

@@ -5,14 +5,14 @@ import { classifyStep, displayStepNumber } from "../utils/stepKind";
 interface Props {
   steps: Step[];
   selectedId: string | null;
-  isForkThread?: boolean;
+  isChildThread?: boolean;
   onSelect: (checkpointId: string) => void;
 }
 
 export default function ReplayTimeline({
   steps,
   selectedId,
-  isForkThread = false,
+  isChildThread = false,
   onSelect,
 }: Props) {
   const trackRef = useRef<HTMLDivElement>(null);
@@ -90,7 +90,7 @@ export default function ReplayTimeline({
               title={meta.label}
             >
               <span className="tabular-nums text-[var(--text-faint)] mr-1.5">
-                {displayStepNumber(step, index, isForkThread)}
+                {displayStepNumber(step, index, isChildThread)}
               </span>
               {meta.shortLabel}
             </button>

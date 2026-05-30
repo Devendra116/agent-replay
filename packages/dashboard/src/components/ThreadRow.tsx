@@ -1,5 +1,5 @@
 import { useState, type MouseEvent } from "react";
-import type { ThreadSummary } from "../api/client";
+import type { ThreadSummary, ThreadType } from "../api/client";
 import { IconPencil } from "./icons";
 
 interface Props {
@@ -7,7 +7,7 @@ interface Props {
   selected: boolean;
   subtitle?: string;
   durationLabel?: string;
-  isFork?: boolean;
+  threadType?: ThreadType;
   onSelect: () => void;
   onRename: (displayName: string) => Promise<void>;
 }
@@ -16,12 +16,18 @@ export function threadLabel(thread: ThreadSummary): string {
   return thread.display_name || thread.thread_id;
 }
 
+const TYPE_BADGE: Record<ThreadType, { label: string; className: string } | null> = {
+  workflow: null,
+  branch: { label: "branch", className: "text-[var(--fork)]" },
+  execution: { label: "execution", className: "text-[var(--accent)]" },
+};
+
 export default function ThreadRow({
   thread,
   selected,
   subtitle,
   durationLabel,
-  isFork,
+  threadType,
   onSelect,
   onRename,
 }: Props) {
@@ -59,6 +65,9 @@ export default function ThreadRow({
     );
   }
 
+  const resolvedType = threadType ?? thread.thread_type;
+  const badge = TYPE_BADGE[resolvedType];
+
   return (
     <div
       className={`group relative w-full rounded-md transition-colors ${
@@ -83,9 +92,9 @@ export default function ThreadRow({
             {subtitle ?? thread.thread_id}
           </p>
         )}
-        {isFork && (
-          <span className="inline-block mt-1 text-[10px] text-[var(--fork)] font-medium">
-            branch
+        {badge && (
+          <span className={`inline-block mt-1 text-[10px] font-medium ${badge.className}`}>
+            {badge.label}
           </span>
         )}
       </button>

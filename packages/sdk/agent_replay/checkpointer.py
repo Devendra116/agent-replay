@@ -14,6 +14,7 @@ import threading
 import time
 from collections.abc import AsyncIterator, Iterator, Sequence
 from contextlib import contextmanager
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
@@ -303,6 +304,11 @@ class ReplayCheckpointer(BaseCheckpointSaver[int]):
 
         with self._cursor() as cur:
             cur.execute(
+                "INSERT OR IGNORE INTO threads (thread_id, thread_type, created_at) "
+                "VALUES (?, 'workflow', ?)",
+                (thread_id, datetime.now(timezone.utc).isoformat()),
+            )
+            cur.execute(
                 "INSERT OR REPLACE INTO checkpoints "
                 "(thread_id, checkpoint_ns, checkpoint_id, parent_checkpoint_id, type, checkpoint, metadata) "
                 "VALUES (?, ?, ?, ?, ?, ?, ?)",
@@ -421,11 +427,9 @@ class ReplayCheckpointer(BaseCheckpointSaver[int]):
             cur.execute("DELETE FROM events WHERE thread_id = ?", (thread_id,))
             cur.execute("DELETE FROM writes WHERE thread_id = ?", (thread_id,))
             cur.execute("DELETE FROM checkpoints WHERE thread_id = ?", (thread_id,))
-            cur.execute(
-                "DELETE FROM forks WHERE source_thread_id = ? OR target_thread_id = ?",
-                (thread_id, thread_id),
-            )
-            cur.execute("DELETE FROM thread_labels WHERE thread_id = ?", (thread_id,))
+            cur.execute("DELETE FROM executions WHERE thread_id = ?", (thread_id,))
+            cur.execute("UPDATE threads SET parent_id = NULL WHERE parent_id = ?", (thread_id,))
+            cur.execute("DELETE FROM threads WHERE thread_id = ?", (thread_id,))
 
     async def adelete_thread(self, thread_id: str) -> None:
         return self.delete_thread(thread_id)

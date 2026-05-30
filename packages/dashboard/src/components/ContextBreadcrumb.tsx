@@ -1,9 +1,9 @@
-import type { Fork, ThreadSummary } from "../api/client";
+import type { ThreadSummary } from "../api/client";
 import { threadLabel } from "./ThreadRow";
 
 interface Props {
   thread: ThreadSummary | null;
-  forkMeta: Fork | null;
+  parentThread: ThreadSummary | null;
   stepNumber: number | null;
   onSelectThread: (threadId: string, stepId?: string | null) => void;
 }
@@ -14,21 +14,22 @@ function CrumbSep() {
 
 export default function ContextBreadcrumb({
   thread,
-  forkMeta,
+  parentThread,
   stepNumber,
   onSelectThread,
 }: Props) {
   if (!thread) return null;
 
   const currentLabel = threadLabel(thread);
+  const typeLabel = thread.thread_type === "execution" ? "run" : thread.thread_type;
 
-  if (!forkMeta) {
+  if (!parentThread) {
     return (
       <nav
         className="flex items-center gap-1.5 text-[12px] min-w-0 flex-wrap"
         aria-label="Context"
       >
-        <span className="text-[var(--text-faint)] font-medium">run</span>
+        <span className="text-[var(--text-faint)] font-medium">{typeLabel}</span>
         <CrumbSep />
         <button
           type="button"
@@ -53,27 +54,29 @@ export default function ContextBreadcrumb({
     );
   }
 
-  const parentLabel =
-    forkMeta.source_display_name || forkMeta.source_thread_id;
+  const parentLabel = threadLabel(parentThread);
+  const chipLabel = thread.thread_type === "execution" ? "run" : "fork";
 
   return (
     <nav
       className="flex items-center gap-1.5 text-[12px] min-w-0 flex-wrap"
-      aria-label="Fork lineage"
+      aria-label="Thread lineage"
     >
-      <span className="text-[var(--text-faint)] font-medium">run</span>
+      <span className="text-[var(--text-faint)] font-medium">{parentThread.thread_type}</span>
       <CrumbSep />
       <button
         type="button"
         onClick={() =>
-          onSelectThread(forkMeta.source_thread_id, forkMeta.source_checkpoint_id)
+          onSelectThread(parentThread.thread_id, thread.source_checkpoint_id)
         }
         className="nav-link"
-        title={forkMeta.source_thread_id}
+        title={parentThread.thread_id}
       >
         {parentLabel}
       </button>
-      <span className="chip chip--fork text-[9px] py-0">fork</span>
+      <span className={`chip ${chipLabel === "fork" ? "chip--fork" : ""} text-[9px] py-0`}>
+        {chipLabel}
+      </span>
       <span className="text-violet-400/50">→</span>
       <button
         type="button"

@@ -15,9 +15,9 @@ export function formatRunStatus(
     if (res.status === "no_op") {
       return `No new steps (${before} total). Add an instruction or pick an earlier step.`;
     }
-    return `Recorded ${added} new step(s) in branch ${(res as RunResponse).thread_id?.slice(0, 8) ?? ""}`;
+    return `Recorded ${added} new step(s) in execution ${(res as RunResponse).thread_id?.slice(0, 8) ?? ""}`;
   }
 
-  if (res.status === "completed") return "Run completed — new branch created.";
+  if (res.status === "completed") return "Execution completed.";
   return res.message || "Done.";
 }

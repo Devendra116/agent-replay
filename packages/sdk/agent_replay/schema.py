@@ -1,4 +1,4 @@
-"""SQLite schema creation and migration for agent-replay."""
+"""SQLite schema creation for agent-replay."""
 
 from __future__ import annotations
 
@@ -9,6 +9,16 @@ SCHEMA_VERSION = 2
 
 _DDL = """\
 PRAGMA journal_mode=WAL;
+
+CREATE TABLE IF NOT EXISTS threads (
+    thread_id               TEXT PRIMARY KEY,
+    parent_id               TEXT,
+    thread_type             TEXT NOT NULL DEFAULT 'workflow',
+    source_checkpoint_id    TEXT,
+    display_name            TEXT,
+    created_at              TEXT NOT NULL,
+    FOREIGN KEY (parent_id) REFERENCES threads(thread_id)
+);
 
 CREATE TABLE IF NOT EXISTS checkpoints (
     thread_id       TEXT    NOT NULL,
@@ -46,12 +56,19 @@ CREATE TABLE IF NOT EXISTS replay_meta (
         REFERENCES checkpoints(thread_id, checkpoint_ns, checkpoint_id) ON DELETE CASCADE
 );
 
-CREATE TABLE IF NOT EXISTS forks (
-    fork_id                 TEXT PRIMARY KEY,
-    source_thread_id        TEXT NOT NULL,
-    source_checkpoint_id    TEXT NOT NULL,
-    target_thread_id        TEXT NOT NULL,
-    created_at              TEXT NOT NULL
+CREATE TABLE IF NOT EXISTS executions (
+    execution_id        TEXT PRIMARY KEY,
+    thread_id           TEXT NOT NULL UNIQUE,
+    status              TEXT NOT NULL DEFAULT 'pending',
+    input_summary       TEXT,
+    error_message       TEXT,
+    checkpoints_before  INTEGER,
+    checkpoints_after   INTEGER,
+    restart_from_step   INTEGER,
+    source_thread_id    TEXT,
+    started_at          TEXT,
+    completed_at        TEXT,
+    FOREIGN KEY (thread_id) REFERENCES threads(thread_id)
 );
 
 CREATE TABLE IF NOT EXISTS events (
@@ -63,14 +80,44 @@ CREATE TABLE IF NOT EXISTS events (
     timestamp       TEXT    NOT NULL
 );
 
-CREATE TABLE IF NOT EXISTS thread_labels (
-    thread_id       TEXT PRIMARY KEY,
-    display_name    TEXT NOT NULL
+CREATE TABLE IF NOT EXISTS recorded_io (
+    id              TEXT    PRIMARY KEY,
+    thread_id       TEXT    NOT NULL,
+    step_index      INTEGER NOT NULL,
+    node_name       TEXT,
+    call_type       TEXT    NOT NULL,
+    call_index      INTEGER NOT NULL DEFAULT 0,
+    type            TEXT,
+    blob            BLOB    NOT NULL,
+    timestamp       TEXT    NOT NULL
 );
+
+CREATE INDEX IF NOT EXISTS idx_recorded_io_thread
+    ON recorded_io(thread_id, step_index, node_name, call_type, call_index);
 
 CREATE TABLE IF NOT EXISTS schema_version (
     version INTEGER NOT NULL
 );
+"""
+
+_MIGRATION_V2 = """\
+ALTER TABLE executions ADD COLUMN restart_from_step INTEGER;
+ALTER TABLE executions ADD COLUMN source_thread_id TEXT;
+
+CREATE TABLE IF NOT EXISTS recorded_io (
+    id              TEXT    PRIMARY KEY,
+    thread_id       TEXT    NOT NULL,
+    step_index      INTEGER NOT NULL,
+    node_name       TEXT,
+    call_type       TEXT    NOT NULL,
+    call_index      INTEGER NOT NULL DEFAULT 0,
+    type            TEXT,
+    blob            BLOB    NOT NULL,
+    timestamp       TEXT    NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_recorded_io_thread
+    ON recorded_io(thread_id, step_index, node_name, call_type, call_index);
 """
 
 
@@ -86,7 +133,7 @@ def get_connection(db_path: str | Path) -> sqlite3.Connection:
 
 
 def _ensure_schema(conn: sqlite3.Connection) -> None:
-    """Create tables if they don't exist; run migrations if needed."""
+    """Create tables if they don't exist, and run migrations for older schemas."""
     cur = conn.execute(
         "SELECT name FROM sqlite_master WHERE type='table' AND name='schema_version'"
     )
@@ -98,16 +145,18 @@ def _ensure_schema(conn: sqlite3.Connection) -> None:
 
     row = conn.execute("SELECT version FROM schema_version LIMIT 1").fetchone()
     current = row["version"] if row else 0
-    if current < SCHEMA_VERSION:
-        _migrate(conn, current)
+    if current >= SCHEMA_VERSION:
+        return
 
+    if current < 2:
+        for stmt in _MIGRATION_V2.strip().split(";"):
+            stmt = stmt.strip()
+            if stmt:
+                try:
+                    conn.execute(stmt)
+                except sqlite3.OperationalError:
+                    pass  # column/table already exists
+        conn.commit()
 
-def _migrate(conn: sqlite3.Connection, from_version: int) -> None:
-    """Run incremental migrations."""
-    if from_version < 2:
-        conn.execute(
-            "CREATE TABLE IF NOT EXISTS thread_labels ("
-            "thread_id TEXT PRIMARY KEY, display_name TEXT NOT NULL)"
-        )
     conn.execute("UPDATE schema_version SET version = ?", (SCHEMA_VERSION,))
     conn.commit()

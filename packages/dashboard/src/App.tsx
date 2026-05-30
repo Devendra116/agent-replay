@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { api } from "./api/client";
+import type { ThreadSummary } from "./api/client";
 import {
-  useAllForks,
   useCapabilities,
   useDiff,
   useSteps,
@@ -34,7 +34,6 @@ import {
 
 export default function App() {
   const { threads, loading: threadsLoading, refresh: refreshThreads } = useThreads();
-  const { forks: allForks, loading: forksLoading, refresh: refreshAllForks } = useAllForks();
   const capabilities = useCapabilities();
   const panel = usePanelLayout();
 
@@ -70,21 +69,24 @@ export default function App() {
     [threads, selectedThread],
   );
 
+  const isChildThread = selectedThreadMeta?.thread_type !== "workflow";
+
+  // Child threads (branches + executions) of the selected thread
+  const childThreadsOfSelected = useMemo(
+    () => (selectedThread ? threads.filter((t) => t.parent_id === selectedThread) : []),
+    [threads, selectedThread],
+  );
+
   const forkCountsByCheckpoint = useMemo(() => {
     const m = new Map<string, number>();
     if (!selectedThread) return m;
-    for (const f of allForks) {
-      if (f.source_thread_id === selectedThread) {
-        m.set(f.source_checkpoint_id, (m.get(f.source_checkpoint_id) ?? 0) + 1);
+    for (const t of childThreadsOfSelected) {
+      if (t.source_checkpoint_id) {
+        m.set(t.source_checkpoint_id, (m.get(t.source_checkpoint_id) ?? 0) + 1);
       }
     }
     return m;
-  }, [allForks, selectedThread]);
-
-  const forksFromThread = useMemo(
-    () => (selectedThread ? allForks.filter((f) => f.source_thread_id === selectedThread) : []),
-    [allForks, selectedThread],
-  );
+  }, [childThreadsOfSelected, selectedThread]);
 
   const selectedStep = useMemo(
     () => steps.find((s) => s.checkpoint_id === selectedCheckpoint) ?? null,
@@ -103,7 +105,7 @@ export default function App() {
   );
 
   const needsInstructionToRun =
-    selectedThreadMeta?.is_fork === true && steps.length <= 1;
+    isChildThread && steps.length <= 1;
 
   const syncUrl = useCallback(
     (state: ReplayUrlState, push = false) => {
@@ -197,14 +199,8 @@ export default function App() {
 
   const refreshAll = useCallback(async () => {
     refreshThreads();
-    refreshAllForks();
     refreshSteps();
-  }, [refreshThreads, refreshAllForks, refreshSteps]);
-
-  const threadStepCount = useCallback(async (threadId: string) => {
-    const list = await api.listThreads();
-    return list.find((t) => t.thread_id === threadId)?.checkpoint_count;
-  }, []);
+  }, [refreshThreads, refreshSteps]);
 
   const showStatus = useCallback((msg: string) => {
     setStatusMsg(msg);
@@ -250,9 +246,8 @@ export default function App() {
     async (threadId: string, displayName: string) => {
       await api.renameThread(threadId, displayName);
       refreshThreads();
-      refreshAllForks();
     },
-    [refreshThreads, refreshAllForks],
+    [refreshThreads],
   );
 
   const navigateToThread = useCallback((tid: string) => {
@@ -296,9 +291,9 @@ export default function App() {
     return displayStepNumber(
       selectedStep,
       selectedStepIndex,
-      selectedThreadMeta?.is_fork ?? false,
+      isChildThread,
     );
-  }, [selectedStep, selectedStepIndex, selectedThreadMeta?.is_fork]);
+  }, [selectedStep, selectedStepIndex, isChildThread]);
 
   const handleForkSubmit = useCallback(
     async (opts: {
@@ -460,9 +455,8 @@ export default function App() {
       <div className="flex flex-1 min-h-0">
         <Sidebar
           threads={threads}
-          forks={allForks}
           selectedThreadId={selectedThread}
-          loading={threadsLoading || forksLoading}
+          loading={threadsLoading}
           onSelect={handleSelectThread}
           onRename={handleRename}
         />
@@ -547,7 +541,7 @@ export default function App() {
                             steps={steps}
                             selectedId={selectedCheckpoint}
                             forkCountsByCheckpoint={forkCountsByCheckpoint}
-                            isForkThread={selectedThreadMeta?.is_fork ?? false}
+                            isChildThread={isChildThread}
                             onSelect={handleSelectStep}
                           />
                         )}
@@ -575,9 +569,9 @@ export default function App() {
                             busy={busy}
                             onTab={handleTab}
                             onFork={() => openForkModal("", selectedCheckpoint ?? undefined)}
-                            forksFromThread={forksFromThread}
+                            childThreads={childThreadsOfSelected}
                             onSelectBranch={handleSelectBranch}
-                            isForkThread={selectedThreadMeta?.is_fork ?? false}
+                            isChildThread={isChildThread}
                           />
                         ) : (
                           <InspectorEmpty
@@ -599,7 +593,7 @@ export default function App() {
                       <ReplayTimeline
                         steps={steps}
                         selectedId={selectedCheckpoint}
-                        isForkThread={selectedThreadMeta?.is_fork ?? false}
+                        isChildThread={isChildThread}
                         onSelect={handleSelectStep}
                       />
                     </TimelineDock>
@@ -618,7 +612,7 @@ export default function App() {
         stepIndex={forkStepIndex >= 0 ? forkStepIndex : selectedStepIndex >= 0 ? selectedStepIndex : 0}
         state={state}
         initialInstruction={forkPrefillInstruction}
-        isForkThread={threads.find((t) => t.thread_id === selectedThread)?.is_fork ?? false}
+        isChildThread={isChildThread}
         runEnabled={capabilities.run_enabled}
         onClose={() => {
           setForkModalOpen(false);

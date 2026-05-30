@@ -1,92 +1,151 @@
 import { useMemo, useState } from "react";
-import type { Fork, ThreadSummary } from "../api/client";
-import { buildBranchEntries, branchSubtitle } from "../utils/forkThreads";
+import type { ThreadSummary } from "../api/client";
 import Logo from "./Logo";
 import ThreadRow, { threadLabel } from "./ThreadRow";
 
-export type ExecutionFilter = "all" | "success" | "failed" | "running" | "forks";
-
 interface Props {
   threads: ThreadSummary[];
-  forks: Fork[];
   selectedThreadId: string | null;
   loading: boolean;
   onSelect: (threadId: string) => void;
   onRename: (threadId: string, name: string) => Promise<void>;
 }
 
-function executionStatus(thread: ThreadSummary): "success" | "running" | "failed" {
-  if (thread.checkpoint_count === 0) return "running";
-  return "success";
+interface WorkflowTree {
+  workflow: ThreadSummary;
+  branches: ThreadSummary[];
+  executions: ThreadSummary[];
+}
+
+function shortId(id: string): string {
+  return id.length > 12 ? id.slice(0, 12) + "…" : id;
 }
 
 export default function Sidebar({
   threads,
-  forks,
   selectedThreadId,
   loading,
   onSelect,
   onRename,
 }: Props) {
   const [search, setSearch] = useState("");
-  const [filter, setFilter] = useState<ExecutionFilter>("all");
-  const [branchesExpanded, setBranchesExpanded] = useState(true);
+  const [expandedWorkflows, setExpandedWorkflows] = useState<Set<string> | null>(null);
 
-  const rootThreads = useMemo(() => threads.filter((t) => !t.is_fork), [threads]);
-  const branchEntries = useMemo(() => buildBranchEntries(threads, forks), [threads, forks]);
+  const trees = useMemo(() => {
+    const byId = new Map(threads.map((t) => [t.thread_id, t]));
+    const workflows: WorkflowTree[] = [];
+    const orphanBranches: ThreadSummary[] = [];
+    const orphanExecutions: ThreadSummary[] = [];
 
-  const filteredRoots = useMemo(() => {
+    const wfList = threads.filter((t) => t.thread_type === "workflow");
+    const wfChildMap = new Map<string, { branches: ThreadSummary[]; executions: ThreadSummary[] }>();
+    for (const wf of wfList) {
+      wfChildMap.set(wf.thread_id, { branches: [], executions: [] });
+    }
+
+    for (const t of threads) {
+      if (t.thread_type === "workflow") continue;
+      const parentId = t.parent_id;
+      let resolved = parentId;
+      // Walk up to the root workflow for deeper nesting
+      if (resolved && !wfChildMap.has(resolved)) {
+        const parent = byId.get(resolved);
+        if (parent?.parent_id && wfChildMap.has(parent.parent_id)) {
+          resolved = parent.parent_id;
+        }
+      }
+      if (resolved && wfChildMap.has(resolved)) {
+        const bucket = wfChildMap.get(resolved)!;
+        if (t.thread_type === "branch") bucket.branches.push(t);
+        else bucket.executions.push(t);
+      } else {
+        if (t.thread_type === "branch") orphanBranches.push(t);
+        else orphanExecutions.push(t);
+      }
+    }
+
+    for (const wf of wfList) {
+      const children = wfChildMap.get(wf.thread_id)!;
+      workflows.push({
+        workflow: wf,
+        branches: children.branches,
+        executions: children.executions,
+      });
+    }
+
+    return { workflows, orphanBranches, orphanExecutions };
+  }, [threads]);
+
+  const filtered = useMemo(() => {
     const q = search.trim().toLowerCase();
-    let list = rootThreads;
+    if (!q) return trees;
+    const matchThread = (t: ThreadSummary) =>
+      threadLabel(t).toLowerCase().includes(q) || t.thread_id.toLowerCase().includes(q);
 
-    if (filter === "success" || filter === "failed" || filter === "running") {
-      list = list.filter((t) => executionStatus(t) === filter);
+    const workflows = trees.workflows
+      .map((tree) => {
+        const wfMatch = matchThread(tree.workflow);
+        const branches = tree.branches.filter(matchThread);
+        const executions = tree.executions.filter(matchThread);
+        if (wfMatch || branches.length || executions.length) {
+          return {
+            workflow: tree.workflow,
+            branches: wfMatch ? tree.branches : branches,
+            executions: wfMatch ? tree.executions : executions,
+          };
+        }
+        return null;
+      })
+      .filter(Boolean) as WorkflowTree[];
+
+    return {
+      workflows,
+      orphanBranches: trees.orphanBranches.filter(matchThread),
+      orphanExecutions: trees.orphanExecutions.filter(matchThread),
+    };
+  }, [search, trees]);
+
+  // Default-expand all workflows that have children
+  const resolvedExpanded = useMemo(() => {
+    if (expandedWorkflows !== null) return expandedWorkflows;
+    const initial = new Set<string>();
+    for (const tree of trees.workflows) {
+      if (tree.branches.length > 0 || tree.executions.length > 0) {
+        initial.add(tree.workflow.thread_id);
+      }
     }
+    return initial;
+  }, [expandedWorkflows, trees]);
 
-    if (q) {
-      list = list.filter(
-        (t) =>
-          threadLabel(t).toLowerCase().includes(q) ||
-          t.thread_id.toLowerCase().includes(q),
-      );
-    }
+  const toggleWorkflow = (wfId: string) => {
+    setExpandedWorkflows(() => {
+      const next = new Set(resolvedExpanded);
+      if (next.has(wfId)) next.delete(wfId);
+      else next.add(wfId);
+      return next;
+    });
+  };
 
-    return list;
-  }, [search, filter, rootThreads]);
+  // Auto-expand a workflow if its child is selected
+  const activeTree = useMemo(() => {
+    if (!selectedThreadId) return null;
+    return trees.workflows.find(
+      (t) =>
+        t.workflow.thread_id === selectedThreadId ||
+        t.branches.some((b) => b.thread_id === selectedThreadId) ||
+        t.executions.some((e) => e.thread_id === selectedThreadId),
+    );
+  }, [selectedThreadId, trees]);
 
-  const filteredBranches = useMemo(() => {
-    const q = search.trim().toLowerCase();
-    let list = branchEntries;
+  const isExpanded = (wfId: string) =>
+    resolvedExpanded.has(wfId) || activeTree?.workflow.thread_id === wfId;
 
-    if (filter === "forks" || filter === "all") {
-      /* show all branches in section */
-    } else if (filter === "success" || filter === "failed" || filter === "running") {
-      list = list.filter(({ thread }) => executionStatus(thread) === filter);
-    }
-
-    if (q) {
-      list = list.filter(
-        ({ thread, fork }) =>
-          threadLabel(thread).toLowerCase().includes(q) ||
-          thread.thread_id.toLowerCase().includes(q) ||
-          fork.source_thread_id.toLowerCase().includes(q),
-      );
-    }
-
-    return list;
-  }, [search, filter, branchEntries]);
-
-  const filters: { id: ExecutionFilter; label: string }[] = [
-    { id: "all", label: "All" },
-    { id: "success", label: "Success" },
-    { id: "running", label: "Running" },
-    { id: "forks", label: "Branches" },
-  ];
-
-  const showOnlyBranches = filter === "forks";
+  const totalBranches = trees.workflows.reduce((n, t) => n + t.branches.length, 0) + trees.orphanBranches.length;
+  const totalExecutions = trees.workflows.reduce((n, t) => n + t.executions.length, 0) + trees.orphanExecutions.length;
 
   return (
-    <aside className="w-[260px] shrink-0 flex flex-col border-r border-[var(--border)] bg-[var(--bg-elevated)]">
+    <aside className="w-[270px] shrink-0 flex flex-col border-r border-[var(--border)] bg-[var(--bg-elevated)]">
+      {/* Header */}
       <div className="shrink-0 px-3 py-3 border-b border-[var(--border)]">
         <div className="flex items-center gap-2.5 mb-3">
           <Logo />
@@ -99,143 +158,236 @@ export default function Sidebar({
         </div>
         <input
           type="search"
-          placeholder="Search executions…"
+          placeholder="Search threads…"
           value={search}
           onChange={(e) => setSearch(e.target.value)}
           className="input text-[12px] py-1.5"
         />
       </div>
 
-      <div className="shrink-0 px-2 py-2 flex gap-1 flex-wrap border-b border-[var(--border)]">
-        {filters.map((f) => (
-          <button
-            key={f.id}
-            type="button"
-            onClick={() => setFilter(f.id)}
-            className={`px-2 py-0.5 text-[11px] rounded-md transition-colors ${
-              filter === f.id
-                ? "bg-[var(--bg-hover)] text-[var(--text-primary)] font-medium"
-                : "text-[var(--text-muted)] hover:text-[var(--text-secondary)]"
-            }`}
-          >
-            {f.label}
-            {f.id === "forks" && forks.length > 0 && (
-              <span className="ml-1 text-[var(--fork)] tabular-nums">{forks.length}</span>
-            )}
-          </button>
-        ))}
+      {/* Stats bar */}
+      <div className="shrink-0 px-3 py-1.5 flex gap-3 text-[10px] text-[var(--text-faint)] border-b border-[var(--border)]">
+        <span>{filtered.workflows.length} workflow{filtered.workflows.length !== 1 ? "s" : ""}</span>
+        <span className="text-[var(--fork)]">{totalBranches} branch{totalBranches !== 1 ? "es" : ""}</span>
+        <span>{totalExecutions} run{totalExecutions !== 1 ? "s" : ""}</span>
       </div>
 
-      <div className="flex-1 flex flex-col min-h-0 overflow-hidden">
-        {!showOnlyBranches && (
+      {/* Tree */}
+      <div className="flex-1 overflow-y-auto px-1 py-1">
+        {loading ? (
+          <p className="text-[12px] text-[var(--text-faint)] px-2 py-3">Loading…</p>
+        ) : filtered.workflows.length === 0 && filtered.orphanBranches.length === 0 && filtered.orphanExecutions.length === 0 ? (
+          <p className="text-[12px] text-[var(--text-faint)] px-2 py-3">
+            {search ? "No matches" : "No workflows yet. Run an agent to get started."}
+          </p>
+        ) : (
           <>
-            <div className="section-label shrink-0">Executions</div>
-            <div className={`overflow-y-auto px-1.5 min-h-0 ${branchesExpanded ? "flex-1" : "flex-[2]"}`}>
-              {loading ? (
-                <p className="text-[12px] text-[var(--text-faint)] px-2 py-3">Loading…</p>
-              ) : filteredRoots.length === 0 ? (
-                <p className="text-[12px] text-[var(--text-faint)] px-2 py-3">
-                  {search ? "No matches" : "No executions yet"}
-                </p>
-              ) : (
-                filteredRoots.map((t) => (
-                  <ExecutionListItem
+            {filtered.workflows.map((tree) => (
+              <WorkflowNode
+                key={tree.workflow.thread_id}
+                tree={tree}
+                expanded={isExpanded(tree.workflow.thread_id)}
+                selectedThreadId={selectedThreadId}
+                onToggle={() => toggleWorkflow(tree.workflow.thread_id)}
+                onSelect={onSelect}
+                onRename={onRename}
+              />
+            ))}
+
+            {filtered.orphanBranches.length > 0 && (
+              <>
+                <div className="section-label mt-2">Orphan branches</div>
+                {filtered.orphanBranches.map((t) => (
+                  <ChildRow
                     key={t.thread_id}
                     thread={t}
                     selected={t.thread_id === selectedThreadId}
                     onSelect={() => onSelect(t.thread_id)}
                     onRename={(n) => onRename(t.thread_id, n)}
                   />
-                ))
-              )}
-            </div>
+                ))}
+              </>
+            )}
+
+            {filtered.orphanExecutions.length > 0 && (
+              <>
+                <div className="section-label mt-2">Orphan executions</div>
+                {filtered.orphanExecutions.map((t) => (
+                  <ChildRow
+                    key={t.thread_id}
+                    thread={t}
+                    selected={t.thread_id === selectedThreadId}
+                    onSelect={() => onSelect(t.thread_id)}
+                    onRename={(n) => onRename(t.thread_id, n)}
+                  />
+                ))}
+              </>
+            )}
           </>
         )}
-
-        <div
-          className={`shrink-0 border-t border-[var(--border)] flex flex-col min-h-[80px] ${
-            showOnlyBranches ? "flex-1 max-h-none" : "max-h-[45%]"
-          }`}
-        >
-          <button
-            type="button"
-            onClick={() => setBranchesExpanded((v) => !v)}
-            className="section-label shrink-0 w-full flex items-center justify-between hover:bg-[var(--bg-hover)] transition-colors"
-          >
-            <span>
-              Branches
-              {forks.length > 0 && (
-                <span className="ml-1.5 text-[var(--fork)] font-mono tabular-nums normal-case tracking-normal">
-                  {forks.length}
-                </span>
-              )}
-            </span>
-            <span className="text-[var(--text-faint)] text-[10px]">{branchesExpanded ? "▾" : "▸"}</span>
-          </button>
-
-          {branchesExpanded && (
-            <div className="flex-1 overflow-y-auto px-1.5 pb-2 min-h-0">
-              {loading ? (
-                <p className="text-[12px] text-[var(--text-faint)] px-2 py-2">Loading…</p>
-              ) : filteredBranches.length === 0 ? (
-                <p className="text-[12px] text-[var(--text-faint)] px-2 py-2">
-                  {search ? "No branches match" : "No branches yet — fork from any step"}
-                </p>
-              ) : (
-                filteredBranches.map(({ thread, fork }) => (
-                  <ExecutionListItem
-                    key={fork.fork_id}
-                    thread={thread}
-                    selected={thread.thread_id === selectedThreadId}
-                    isFork
-                    subtitle={branchSubtitle(fork)}
-                    onSelect={() => onSelect(thread.thread_id)}
-                    onRename={(n) => onRename(thread.thread_id, n)}
-                  />
-                ))
-              )}
-            </div>
-          )}
-        </div>
-
       </div>
     </aside>
   );
 }
 
-function ExecutionListItem({
+function WorkflowNode({
+  tree,
+  expanded,
+  selectedThreadId,
+  onToggle,
+  onSelect,
+  onRename,
+}: {
+  tree: WorkflowTree;
+  expanded: boolean;
+  selectedThreadId: string | null;
+  onToggle: () => void;
+  onSelect: (id: string) => void;
+  onRename: (id: string, name: string) => Promise<void>;
+}) {
+  const wf = tree.workflow;
+  const childCount = tree.branches.length + tree.executions.length;
+  const isSelected = wf.thread_id === selectedThreadId;
+
+  const handleSelectWorkflow = () => {
+    onSelect(wf.thread_id);
+    if (!expanded && childCount > 0) onToggle();
+  };
+
+  return (
+    <div className="mb-1">
+      {/* Workflow row */}
+      <div className="flex items-center gap-0.5">
+        {childCount > 0 ? (
+          <button
+            type="button"
+            onClick={onToggle}
+            className="w-5 h-5 flex items-center justify-center text-[10px] text-[var(--text-faint)] hover:text-[var(--text-secondary)] shrink-0"
+          >
+            {expanded ? "▾" : "▸"}
+          </button>
+        ) : (
+          <span className="w-5 h-5 flex items-center justify-center text-[10px] text-[var(--text-faint)] shrink-0">
+            ○
+          </span>
+        )}
+        <div className="flex-1 min-w-0">
+          <ThreadRow
+            thread={wf}
+            selected={isSelected}
+            threadType="workflow"
+            durationLabel={wf.checkpoint_count > 0 ? `${wf.checkpoint_count} steps` : undefined}
+            onSelect={handleSelectWorkflow}
+            onRename={(n) => onRename(wf.thread_id, n)}
+          />
+        </div>
+      </div>
+
+      {/* Collapsed fork summary */}
+      {!expanded && childCount > 0 && (
+        <button
+          type="button"
+          onClick={onToggle}
+          className="ml-5 mt-0.5 flex items-center gap-1.5 px-2 py-1 text-[10px] rounded hover:bg-[var(--bg-hover)] transition-colors"
+        >
+          {tree.branches.length > 0 && (
+            <span className="text-[var(--fork)] font-medium">
+              ⑂ {tree.branches.length} branch{tree.branches.length !== 1 ? "es" : ""}
+            </span>
+          )}
+          {tree.executions.length > 0 && (
+            <span className="text-[var(--text-faint)]">
+              ▶ {tree.executions.length} run{tree.executions.length !== 1 ? "s" : ""}
+            </span>
+          )}
+        </button>
+      )}
+
+      {/* Children */}
+      {expanded && childCount > 0 && (
+        <div className="ml-2.5 pl-2.5 border-l-2 border-[var(--fork)] border-opacity-30">
+          {tree.branches.length > 0 && (
+            <>
+              <p className="text-[9px] font-medium text-[var(--fork)] uppercase tracking-widest px-1 pt-1.5 pb-0.5">
+                Branches ({tree.branches.length})
+              </p>
+              {tree.branches.map((b) => (
+                <ChildRow
+                  key={b.thread_id}
+                  thread={b}
+                  selected={b.thread_id === selectedThreadId}
+                  onSelect={() => onSelect(b.thread_id)}
+                  onRename={(n) => onRename(b.thread_id, n)}
+                />
+              ))}
+            </>
+          )}
+          {tree.executions.length > 0 && (
+            <>
+              <p className="text-[9px] font-medium text-[var(--text-faint)] uppercase tracking-widest px-1 pt-1.5 pb-0.5">
+                Runs ({tree.executions.length})
+              </p>
+              {tree.executions.map((e) => (
+                <ChildRow
+                  key={e.thread_id}
+                  thread={e}
+                  selected={e.thread_id === selectedThreadId}
+                  onSelect={() => onSelect(e.thread_id)}
+                  onRename={(n) => onRename(e.thread_id, n)}
+                />
+              ))}
+            </>
+          )}
+        </div>
+      )}
+    </div>
+  );
+}
+
+function ChildRow({
   thread,
   selected,
-  isFork,
-  subtitle,
   onSelect,
   onRename,
 }: {
   thread: ThreadSummary;
   selected: boolean;
-  isFork?: boolean;
-  subtitle?: string;
   onSelect: () => void;
   onRename: (name: string) => Promise<void>;
 }) {
-  const status = executionStatus(thread);
+  const isBranch = thread.thread_type === "branch";
+  const icon = isBranch ? "⑂" : "▶";
+  const label = thread.display_name || shortId(thread.thread_id);
+  const cpShort = thread.source_checkpoint_id?.slice(0, 8);
+
   return (
-    <div className="relative mb-0.5">
-      <div className="absolute left-2 top-3 z-10">
-        <span className={`status-dot status-dot--${status}`} title={status} />
-      </div>
-      <div className="pl-4">
-        <ThreadRow
-          thread={thread}
-          selected={selected}
-          isFork={isFork ?? thread.is_fork}
-          subtitle={subtitle}
-          durationLabel={
-            thread.checkpoint_count > 0 ? `${thread.checkpoint_count} steps` : undefined
-          }
-          onSelect={onSelect}
-          onRename={onRename}
-        />
+    <div
+      className={`group relative flex items-start gap-1.5 rounded-md px-1.5 py-1.5 cursor-pointer transition-colors ${
+        selected
+          ? isBranch
+            ? "bg-[var(--fork)] bg-opacity-10 ring-1 ring-[var(--fork)]"
+            : "bg-[var(--bg-hover)] ring-1 ring-[var(--border-strong)]"
+          : "hover:bg-[var(--bg-hover)]"
+      }`}
+      onClick={onSelect}
+    >
+      <span className={`${isBranch ? "text-[var(--fork)]" : "text-[var(--text-faint)]"} text-[12px] mt-0.5 shrink-0`}>{icon}</span>
+      <div className="flex-1 min-w-0">
+        <p
+          className={`text-[12px] truncate ${
+            selected ? "text-[var(--text-primary)] font-medium" : "text-[var(--text-secondary)]"
+          }`}
+        >
+          {label}
+        </p>
+        <p className="text-[10px] text-[var(--text-faint)] font-mono truncate">
+          {thread.checkpoint_count > 0 && (
+            <span>{thread.checkpoint_count} steps</span>
+          )}
+          {cpShort && (
+            <span>{thread.checkpoint_count > 0 ? " · " : ""}@ {cpShort}…</span>
+          )}
+        </p>
       </div>
     </div>
   );

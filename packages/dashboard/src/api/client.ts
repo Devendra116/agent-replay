@@ -1,13 +1,18 @@
 const BASE = "/api";
 
+export type ThreadType = "workflow" | "branch" | "execution";
+
 export interface ThreadSummary {
   thread_id: string;
+  parent_id: string | null;
+  thread_type: ThreadType;
   display_name: string | null;
-  is_fork: boolean;
+  source_checkpoint_id: string | null;
   checkpoint_count: number;
   latest_checkpoint_id: string | null;
   latest_step: number | null;
   latest_source: string | null;
+  created_at: string;
 }
 
 export interface Step {
@@ -33,14 +38,8 @@ export interface DiffResult {
   unchanged: string[];
 }
 
-export interface Fork {
-  fork_id: string;
-  source_thread_id: string;
-  source_checkpoint_id: string;
-  target_thread_id: string;
-  created_at: string;
-  source_display_name?: string | null;
-  target_display_name?: string | null;
+export interface Capabilities {
+  run_enabled: boolean;
 }
 
 export interface ForkResponse {
@@ -48,20 +47,6 @@ export interface ForkResponse {
   thread_id: string;
   display_name?: string | null;
   run?: ForkRunResult;
-}
-
-export interface Capabilities {
-  run_enabled: boolean;
-}
-
-export interface RunResponse {
-  thread_id: string;
-  source_thread_id?: string;
-  status: string;
-  message?: string;
-  checkpoints_before?: number;
-  checkpoints_after?: number;
-  result?: Record<string, unknown>;
 }
 
 export interface ForkRunResult {
@@ -78,6 +63,33 @@ export interface ForkOptions {
   displayName?: string;
   instruction?: string;
   run?: boolean;
+}
+
+export interface RunResponse {
+  thread_id: string;
+  source_thread_id?: string;
+  execution_id?: string;
+  status: string;
+  message?: string;
+  checkpoints_before?: number;
+  checkpoints_after?: number;
+  result?: Record<string, unknown>;
+}
+
+export interface Execution {
+  thread_id: string;
+  parent_id: string | null;
+  display_name: string | null;
+  source_checkpoint_id: string | null;
+  created_at: string;
+  execution_id: string | null;
+  status: string;
+  input_summary: string | null;
+  error_message: string | null;
+  checkpoints_before: number | null;
+  checkpoints_after: number | null;
+  started_at: string | null;
+  completed_at: string | null;
 }
 
 async function get<T>(path: string): Promise<T> {
@@ -116,8 +128,8 @@ async function patch<T>(path: string, body: unknown): Promise<T> {
 }
 
 export const api = {
-  listThreads: () => get<ThreadSummary[]>("/threads"),
-  listAllForks: () => get<Fork[]>("/forks"),
+  listThreads: (threadType?: ThreadType) =>
+    get<ThreadSummary[]>(threadType ? `/threads?thread_type=${threadType}` : "/threads"),
   listSteps: (threadId: string) => get<Step[]>(`/threads/${threadId}/steps`),
   getState: (threadId: string, checkpointId: string) =>
     get<StepState>(`/threads/${threadId}/steps/${checkpointId}/state`),
@@ -131,7 +143,10 @@ export const api = {
       instruction: opts.instruction || undefined,
       run: opts.run ?? false,
     }),
-  listForks: (threadId: string) => get<Fork[]>(`/threads/${threadId}/forks`),
+  listBranches: (threadId: string) =>
+    get<ThreadSummary[]>(`/threads/${threadId}/branches`),
+  listExecutions: (threadId: string) =>
+    get<Execution[]>(`/threads/${threadId}/executions`),
   renameThread: (threadId: string, displayName: string) =>
     patch<{ thread_id: string; display_name: string }>(`/threads/${threadId}/label`, {
       display_name: displayName,

@@ -26,7 +26,7 @@ interface Props {
   steps: Step[];
   selectedId: string | null;
   forkCountsByCheckpoint: Map<string, number>;
-  isForkThread?: boolean;
+  isChildThread?: boolean;
   onSelect: (checkpointId: string) => void;
 }
 
@@ -34,7 +34,7 @@ function buildLayout(
   steps: Step[],
   selectedId: string | null,
   forkCounts: Map<string, number>,
-  isForkThread: boolean,
+  isChildThread: boolean,
   onSelectStep: (checkpointId: string) => void,
 ): { nodes: Node[]; edges: Edge[] } {
   const nodes: Node[] = [];
@@ -61,7 +61,7 @@ function buildLayout(
         label: meta.label,
         kind: meta.kind,
         durationMs: duration,
-        stepNumber: displayStepNumber(step, index, isForkThread),
+        stepNumber: displayStepNumber(step, index, isChildThread),
         selected: step.checkpoint_id === selectedId,
         forkCount: forks,
         failed: false,
@@ -96,12 +96,12 @@ export default function ExecutionGraph({
   steps,
   selectedId,
   forkCountsByCheckpoint,
-  isForkThread = false,
+  isChildThread = false,
   onSelect,
 }: Props) {
   const layout = useMemo(
-    () => buildLayout(steps, selectedId, forkCountsByCheckpoint, isForkThread, onSelect),
-    [steps, selectedId, forkCountsByCheckpoint, isForkThread, onSelect],
+    () => buildLayout(steps, selectedId, forkCountsByCheckpoint, isChildThread, onSelect),
+    [steps, selectedId, forkCountsByCheckpoint, isChildThread, onSelect],
   );
 
   const [nodes, setNodes, onNodesChange] = useNodesState(layout.nodes);

@@ -68,7 +68,9 @@ function ExecutionNodeComponent({ data, selected }: NodeProps) {
             {formatDuration(d.durationMs)}
           </span>
           {d.forkCount != null && d.forkCount > 0 && (
-            <span className="text-[10px] text-[var(--fork)] font-medium">+{d.forkCount} fork</span>
+            <span className="inline-flex items-center gap-0.5 text-[10px] text-[var(--fork)] font-semibold bg-[var(--fork)] bg-opacity-10 px-1.5 py-0.5 rounded-full">
+              ⑂ {d.forkCount}
+            </span>
           )}
         </div>
       </div>

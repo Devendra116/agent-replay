@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import type { DiffResult, Step, StepState } from "../api/client";
+import type { DiffResult, Step, StepState, ThreadSummary } from "../api/client";
 import type { ViewTab } from "../utils/urlState";
 import {
   classifyStep,
@@ -11,7 +11,6 @@ import { extractIo, estimateTokens } from "../utils/extractIo";
 import BranchList from "./BranchList";
 import StateDiff from "./StateDiff";
 import StepDetail from "./StepDetail";
-import type { Fork } from "../api/client";
 
 type InspectorTab = ViewTab | "io" | "prompt" | "branches";
 
@@ -28,9 +27,9 @@ interface Props {
   busy: boolean;
   onTab: (tab: ViewTab) => void;
   onFork: () => void;
-  forksFromThread: Fork[];
+  childThreads: ThreadSummary[];
   onSelectBranch: (targetThreadId: string) => void;
-  isForkThread?: boolean;
+  isChildThread?: boolean;
 }
 
 function CodeBlock({ value }: { value: unknown }) {
@@ -58,9 +57,9 @@ export default function InspectorPanel({
   busy,
   onTab,
   onFork,
-  forksFromThread,
+  childThreads,
   onSelectBranch,
-  isForkThread = false,
+  isChildThread = false,
 }: Props) {
   const [inspectorTab, setInspectorTab] = useState<InspectorTab>(tab);
 
@@ -72,17 +71,19 @@ export default function InspectorPanel({
   const duration = stepDurationMs(step, prevStep);
   const io = extractIo(state);
   const tokens = estimateTokens(state);
-  const stepNum = displayStepNumber(step, stepIndex, isForkThread);
+  const stepNum = displayStepNumber(step, stepIndex, isChildThread);
 
   const setTab = (t: InspectorTab) => {
     setInspectorTab(t);
     if (t === "state" || t === "diff") onTab(t);
   };
 
+  const branchCount = childThreads.filter((t) => t.thread_type === "branch").length;
+
   const mainTabs: { id: InspectorTab; label: string; badge?: number }[] = [
     { id: "state", label: "State" },
     { id: "diff", label: "Diff" },
-    { id: "branches", label: "Branches", badge: forksFromThread.length || undefined },
+    { id: "branches", label: "Branches", badge: branchCount || undefined },
     { id: "io", label: "I/O" },
     { id: "prompt", label: "Prompt" },
   ];
@@ -206,7 +207,7 @@ export default function InspectorPanel({
         )}
         {inspectorTab === "branches" && (
           <BranchList
-            forks={forksFromThread}
+            threads={childThreads}
             selectedCheckpointId={step.checkpoint_id}
             onSelectBranch={onSelectBranch}
           />

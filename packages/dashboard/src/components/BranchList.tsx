@@ -1,14 +1,15 @@
-import type { Fork } from "../api/client";
-import { branchSubtitle } from "../utils/forkThreads";
+import type { ThreadSummary } from "../api/client";
 
 interface Props {
-  forks: Fork[];
+  threads: ThreadSummary[];
   selectedCheckpointId: string | null;
   onSelectBranch: (targetThreadId: string) => void;
 }
 
-export default function BranchList({ forks, selectedCheckpointId, onSelectBranch }: Props) {
-  if (!forks.length) {
+export default function BranchList({ threads, selectedCheckpointId, onSelectBranch }: Props) {
+  const branches = threads.filter((t) => t.thread_type === "branch");
+
+  if (!branches.length) {
     return (
       <p className="text-[12px] text-[var(--text-muted)] leading-relaxed">
         No branches from this execution yet. Use <strong className="font-medium text-[var(--text-secondary)]">Fork from here</strong> on any step.
@@ -17,11 +18,11 @@ export default function BranchList({ forks, selectedCheckpointId, onSelectBranch
   }
 
   const atStep = selectedCheckpointId
-    ? forks.filter((f) => f.source_checkpoint_id === selectedCheckpointId)
+    ? branches.filter((t) => t.source_checkpoint_id === selectedCheckpointId)
     : [];
   const other = selectedCheckpointId
-    ? forks.filter((f) => f.source_checkpoint_id !== selectedCheckpointId)
-    : forks;
+    ? branches.filter((t) => t.source_checkpoint_id !== selectedCheckpointId)
+    : branches;
 
   return (
     <div className="space-y-3">
@@ -31,8 +32,8 @@ export default function BranchList({ forks, selectedCheckpointId, onSelectBranch
             From this step
           </p>
           <ul className="space-y-1">
-            {atStep.map((f) => (
-              <BranchRow key={f.fork_id} fork={f} onSelect={() => onSelectBranch(f.target_thread_id)} />
+            {atStep.map((t) => (
+              <BranchRow key={t.thread_id} thread={t} onSelect={() => onSelectBranch(t.thread_id)} />
             ))}
           </ul>
         </div>
@@ -43,8 +44,8 @@ export default function BranchList({ forks, selectedCheckpointId, onSelectBranch
             {atStep.length > 0 ? "Other branches" : "All branches"}
           </p>
           <ul className="space-y-1">
-            {other.map((f) => (
-              <BranchRow key={f.fork_id} fork={f} onSelect={() => onSelectBranch(f.target_thread_id)} />
+            {other.map((t) => (
+              <BranchRow key={t.thread_id} thread={t} onSelect={() => onSelectBranch(t.thread_id)} />
             ))}
           </ul>
         </div>
@@ -53,8 +54,9 @@ export default function BranchList({ forks, selectedCheckpointId, onSelectBranch
   );
 }
 
-function BranchRow({ fork, onSelect }: { fork: Fork; onSelect: () => void }) {
-  const name = fork.target_display_name || fork.target_thread_id.slice(0, 12);
+function BranchRow({ thread, onSelect }: { thread: ThreadSummary; onSelect: () => void }) {
+  const name = thread.display_name || thread.thread_id.slice(0, 12);
+  const cpShort = thread.source_checkpoint_id?.slice(0, 8) ?? "—";
   return (
     <li>
       <button
@@ -69,7 +71,7 @@ function BranchRow({ fork, onSelect }: { fork: Fork; onSelect: () => void }) {
           </span>
         </div>
         <p className="text-[10px] text-[var(--text-faint)] font-mono mt-0.5 pl-5 truncate">
-          {branchSubtitle(fork)}
+          from {thread.parent_id?.slice(0, 10) ?? "?"} @ {cpShort}…
         </p>
       </button>
     </li>
