@@ -15,6 +15,8 @@
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-blue.svg" alt="License" /></a>
 </p>
 
+https://github.com/user-attachments/assets/6aae995a-bd3f-43df-9a9f-e2628b7e2dc3
+
 ---
 
 ## Why langgraph-replay?
