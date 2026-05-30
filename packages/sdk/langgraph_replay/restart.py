@@ -24,6 +24,7 @@ from typing import Any
 from langgraph.checkpoint.base import uuid6
 from langgraph.graph.state import CompiledStateGraph
 
+from langgraph_replay.callbacks import ReplayCallbackHandler
 from langgraph_replay.fork import ForkManager
 from langgraph_replay.labels import get_label
 from langgraph_replay.schema import get_connection
@@ -261,11 +262,15 @@ class RestartEngine:
 
         from langgraph_replay.checkpointer import ReplayCheckpointer
         restart_checkpointer = ReplayCheckpointer(db_path=self.db_path)
+        replay_handler = ReplayCallbackHandler(self.db_path)
 
         original_checkpointer = self.graph.checkpointer
         self.graph.checkpointer = restart_checkpointer
 
-        run_config = {"configurable": {"thread_id": new_tid}}
+        run_config = {
+            "configurable": {"thread_id": new_tid},
+            "callbacks": [replay_handler],
+        }
 
         count_before = self._checkpoint_count(new_tid)
 

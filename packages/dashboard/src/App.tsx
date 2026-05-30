@@ -322,9 +322,9 @@ export default function App() {
           instruction: opts.instruction.trim() || undefined,
           run: opts.run && capabilities.run_enabled,
         });
-        await refreshAll();
         navigateToThread(res.thread_id);
         syncUrl({ thread: res.thread_id, step: null, view: "state" }, true);
+        await refreshThreads();
         if (opts.run && res.run) {
           showStatus(
             res.run.status === "no_op"
@@ -347,7 +347,7 @@ export default function App() {
       forkStep,
       forkStepIndex,
       capabilities.run_enabled,
-      refreshAll,
+      refreshThreads,
       navigateToThread,
       showStatus,
       syncUrl,

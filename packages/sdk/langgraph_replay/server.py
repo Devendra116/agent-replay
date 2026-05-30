@@ -25,6 +25,7 @@ from langgraph.checkpoint.serde.jsonplus import JsonPlusSerializer
 from langgraph.graph.state import CompiledStateGraph
 from pydantic import BaseModel
 
+from langgraph_replay.callbacks import ReplayCallbackHandler
 from langgraph_replay.diff import StateDiffEngine
 from langgraph_replay.fork import ForkManager
 from langgraph_replay.labels import get_label, set_label
@@ -106,6 +107,7 @@ def create_app(
     conn = get_connection(db_path)
     fork_mgr = ForkManager(db_path, conn=conn)
     _graph = graph
+    _replay_handler = ReplayCallbackHandler(db_path)
 
     def _find_root_workflow(tid: str) -> str:
         """Walk up the parent chain to find the root workflow thread."""
@@ -278,8 +280,8 @@ def create_app(
 
         return steps
 
-    @app.get("/api/threads/{thread_id}/steps/{checkpoint_id}/state")
-    def get_step_state(thread_id: str, checkpoint_id: str):
+    def _resolve_checkpoint_row(thread_id: str, checkpoint_id: str):
+        """Find a checkpoint, falling back to parent threads for forks."""
         cur = conn.cursor()
         try:
             cur.execute(
@@ -288,8 +290,28 @@ def create_app(
                 (thread_id, checkpoint_id),
             )
             row = cur.fetchone()
+            if row is not None:
+                return row
+
+            cur.execute(
+                "SELECT parent_id FROM threads WHERE thread_id = ?",
+                (thread_id,),
+            )
+            t_row = cur.fetchone()
+            if t_row and t_row["parent_id"]:
+                cur.execute(
+                    "SELECT type, checkpoint, metadata FROM checkpoints "
+                    "WHERE thread_id = ? AND checkpoint_id = ?",
+                    (t_row["parent_id"], checkpoint_id),
+                )
+                return cur.fetchone()
+            return None
         finally:
             cur.close()
+
+    @app.get("/api/threads/{thread_id}/steps/{checkpoint_id}/state")
+    def get_step_state(thread_id: str, checkpoint_id: str):
+        row = _resolve_checkpoint_row(thread_id, checkpoint_id)
 
         if row is None:
             raise HTTPException(404, "Checkpoint not found")
@@ -307,16 +329,7 @@ def create_app(
     @app.get("/api/threads/{thread_id}/diff/{checkpoint_a}/{checkpoint_b}")
     def get_diff(thread_id: str, checkpoint_a: str, checkpoint_b: str):
         def _load_raw_values(cid: str) -> dict[str, Any]:
-            cur = conn.cursor()
-            try:
-                cur.execute(
-                    "SELECT type, checkpoint FROM checkpoints "
-                    "WHERE thread_id = ? AND checkpoint_id = ?",
-                    (thread_id, cid),
-                )
-                row = cur.fetchone()
-            finally:
-                cur.close()
+            row = _resolve_checkpoint_row(thread_id, cid)
             if row is None:
                 raise HTTPException(404, f"Checkpoint {cid} not found")
             cp = _serde.loads_typed((row["type"], row["checkpoint"]))
@@ -359,8 +372,9 @@ def create_app(
             if req.instruction and req.instruction.strip():
                 input_data = {"messages": [("user", req.instruction.strip())]}
             count_before = _checkpoint_count(new_tid)
+            run_config = {**config, "callbacks": [_replay_handler]}
             try:
-                result = _graph.invoke(input_data, config)
+                result = _graph.invoke(input_data, run_config)
             except Exception as exc:
                 raise HTTPException(
                     500, f"Graph execution failed: {exc}"
@@ -501,9 +515,10 @@ def create_app(
 
         input_data = _resolve_run_input(req)
         count_before = _checkpoint_count(new_tid)
+        run_config = {**fork_config, "callbacks": [_replay_handler]}
 
         try:
-            result = _graph.invoke(input_data, fork_config)
+            result = _graph.invoke(input_data, run_config)
         except Exception as exc:
             # Record failure
             fail_cur = conn.cursor()
