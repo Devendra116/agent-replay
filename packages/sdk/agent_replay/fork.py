@@ -10,6 +10,7 @@ from __future__ import annotations
 import json
 import sqlite3
 import threading
+import time
 from datetime import datetime, timezone
 from typing import Any
 
@@ -71,12 +72,18 @@ class ForkManager:
                 cp_blob = row["checkpoint"]
                 orig_meta: dict[str, Any] = json.loads(row["metadata"])
 
-                # Build forked metadata
+                # Branch root: reset step counter and lineage fields for the new thread.
+                forked_from_step = orig_meta.get("step")
                 fork_meta = {
                     **orig_meta,
                     "source": "fork",
+                    "step": 0,
                     "parents": {checkpoint_ns: checkpoint_id},
+                    "forked_from_thread": source_thread,
+                    "forked_from_checkpoint": checkpoint_id,
                 }
+                if forked_from_step is not None:
+                    fork_meta["forked_from_step"] = forked_from_step
                 meta_blob = json.dumps(fork_meta).encode("utf-8")
 
                 # Insert forked checkpoint (no parent in the new thread)
@@ -110,6 +117,7 @@ class ForkManager:
                 )
                 meta_row = cur.fetchone()
                 if meta_row:
+                    branch_start_ms = time.time() * 1000
                     cur.execute(
                         "INSERT OR REPLACE INTO replay_meta "
                         "(thread_id, checkpoint_ns, checkpoint_id, wall_clock_ms, "
@@ -118,9 +126,9 @@ class ForkManager:
                             new_thread_id,
                             checkpoint_ns,
                             new_checkpoint_id,
-                            meta_row["wall_clock_ms"],
-                            "fork",
-                            meta_row["step_index"],
+                            branch_start_ms,
+                            meta_row["node_name"] or "fork",
+                            0,
                         ),
                     )
 

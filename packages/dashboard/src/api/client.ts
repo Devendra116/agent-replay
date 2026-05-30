@@ -56,6 +56,7 @@ export interface Capabilities {
 
 export interface RunResponse {
   thread_id: string;
+  source_thread_id?: string;
   status: string;
   message?: string;
   checkpoints_before?: number;

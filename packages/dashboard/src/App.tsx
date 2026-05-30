@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { api } from "./api/client";
 import {
   useAllForks,
@@ -8,73 +8,186 @@ import {
   useStepState,
   useThreads,
 } from "./hooks/useReplay";
+import ExecutionGraph from "./components/ExecutionGraph";
+import ResizableInspector from "./components/ResizableInspector";
 import ForkModal from "./components/ForkModal";
 import GuidePanel from "./components/GuidePanel";
+import InspectorEmpty from "./components/InspectorEmpty";
+import InspectorPanel from "./components/InspectorPanel";
+import LoadingOverlay from "./components/LoadingOverlay";
+import ReplayTimeline from "./components/ReplayTimeline";
+import RunBar from "./components/RunBar";
 import RunModal from "./components/RunModal";
-import StateDiff from "./components/StateDiff";
-import StepDetail from "./components/StepDetail";
-import ThreadRow, { threadLabel } from "./components/ThreadRow";
-import Timeline from "./components/Timeline";
-
-type Tab = "state" | "diff";
+import Sidebar from "./components/Sidebar";
+import TimelineDock from "./components/TimelineDock";
+import ViewModeToggle from "./components/ViewModeToggle";
+import { usePanelLayout } from "./hooks/usePanelLayout";
+import { formatRunStatus } from "./utils/runStatus";
+import { displayStepNumber } from "./utils/stepKind";
+import {
+  parseReplayUrl,
+  pushReplayUrl,
+  replaceReplayUrl,
+  type ReplayUrlState,
+  type ViewTab,
+} from "./utils/urlState";
 
 export default function App() {
   const { threads, loading: threadsLoading, refresh: refreshThreads } = useThreads();
   const { forks: allForks, loading: forksLoading, refresh: refreshAllForks } = useAllForks();
   const capabilities = useCapabilities();
+  const panel = usePanelLayout();
 
-  const [selectedThread, setSelectedThread] = useState<string | null>(null);
-  const [selectedCheckpoint, setSelectedCheckpoint] = useState<string | null>(null);
-  const [tab, setTab] = useState<Tab>("diff");
+  const initialUrl = useRef(parseReplayUrl());
+  const [selectedThread, setSelectedThread] = useState<string | null>(initialUrl.current.thread);
+  const [selectedCheckpoint, setSelectedCheckpoint] = useState<string | null>(
+    initialUrl.current.step,
+  );
+  const [tab, setTab] = useState<ViewTab>(initialUrl.current.view);
+  const [forkModalOpen, setForkModalOpen] = useState(false);
+  const [forkPrefillInstruction, setForkPrefillInstruction] = useState("");
+  const [forkTargetCheckpoint, setForkTargetCheckpoint] = useState<string | null>(null);
   const [forking, setForking] = useState(false);
   const [running, setRunning] = useState(false);
-  const [forkModalOpen, setForkModalOpen] = useState(false);
   const [runModalOpen, setRunModalOpen] = useState(false);
   const [statusMsg, setStatusMsg] = useState<string | null>(null);
-  const [statusWarn, setStatusWarn] = useState(false);
   const [autoSelectLast, setAutoSelectLast] = useState(false);
+  const urlReady = useRef(false);
 
   const { steps, loading: stepsLoading, refresh: refreshSteps } = useSteps(selectedThread);
-  const { state, loading: stateLoading } = useStepState(selectedThread, selectedCheckpoint);
+  const inspectorCheckpoint = forkModalOpen
+    ? forkTargetCheckpoint ?? selectedCheckpoint
+    : selectedCheckpoint;
+  const { state, loading: stateLoading } = useStepState(selectedThread, inspectorCheckpoint);
 
-  const rootThreads = useMemo(
-    () => threads.filter((t) => !t.is_fork),
-    [threads],
+  const urlState: ReplayUrlState = useMemo(
+    () => ({ thread: selectedThread, step: selectedCheckpoint, view: tab }),
+    [selectedThread, selectedCheckpoint, tab],
   );
-
-  const forkThreads = useMemo(() => {
-    const byId = new Map(threads.map((t) => [t.thread_id, t]));
-    return allForks
-      .map((f) => byId.get(f.target_thread_id))
-      .filter((t): t is NonNullable<typeof t> => Boolean(t));
-  }, [threads, allForks]);
 
   const selectedThreadMeta = useMemo(
     () => threads.find((t) => t.thread_id === selectedThread) ?? null,
     [threads, selectedThread],
   );
 
-  const forkMetaForSelected = useMemo(
-    () => allForks.find((f) => f.target_thread_id === selectedThread) ?? null,
+  const forkCountsByCheckpoint = useMemo(() => {
+    const m = new Map<string, number>();
+    if (!selectedThread) return m;
+    for (const f of allForks) {
+      if (f.source_thread_id === selectedThread) {
+        m.set(f.source_checkpoint_id, (m.get(f.source_checkpoint_id) ?? 0) + 1);
+      }
+    }
+    return m;
+  }, [allForks, selectedThread]);
+
+  const forksFromThread = useMemo(
+    () => (selectedThread ? allForks.filter((f) => f.source_thread_id === selectedThread) : []),
     [allForks, selectedThread],
+  );
+
+  const selectedStep = useMemo(
+    () => steps.find((s) => s.checkpoint_id === selectedCheckpoint) ?? null,
+    [steps, selectedCheckpoint],
+  );
+
+  const selectedStepIndex = useMemo(
+    () =>
+      selectedCheckpoint ? steps.findIndex((s) => s.checkpoint_id === selectedCheckpoint) : -1,
+    [steps, selectedCheckpoint],
+  );
+
+  const prevStep = useMemo(
+    () => (selectedStepIndex > 0 ? steps[selectedStepIndex - 1] : null),
+    [steps, selectedStepIndex],
   );
 
   const needsInstructionToRun =
     selectedThreadMeta?.is_fork === true && steps.length <= 1;
 
-  useEffect(() => {
-    if (autoSelectLast && steps.length > 0 && !stepsLoading) {
-      setSelectedCheckpoint(steps[steps.length - 1].checkpoint_id);
-      setTab("diff");
-      setAutoSelectLast(false);
-    }
-  }, [autoSelectLast, steps, stepsLoading]);
+  const syncUrl = useCallback(
+    (state: ReplayUrlState, push = false) => {
+      if (push) pushReplayUrl(state);
+      else replaceReplayUrl(state);
+    },
+    [],
+  );
 
-  const prevCheckpoint = useMemo(() => {
-    if (!selectedCheckpoint || !steps.length) return null;
-    const idx = steps.findIndex((s) => s.checkpoint_id === selectedCheckpoint);
-    return idx > 0 ? steps[idx - 1].checkpoint_id : null;
-  }, [selectedCheckpoint, steps]);
+  const navigate = useCallback(
+    (threadId: string, stepId?: string | null, view?: ViewTab, push = false) => {
+      setSelectedThread(threadId);
+      setSelectedCheckpoint(stepId ?? null);
+      if (view) setTab(view);
+      setStatusMsg(null);
+      syncUrl(
+        {
+          thread: threadId,
+          step: stepId ?? null,
+          view: view ?? tab,
+        },
+        push,
+      );
+    },
+    [syncUrl, tab],
+  );
+
+  useEffect(() => {
+    const onPop = () => {
+      const parsed = parseReplayUrl();
+      setSelectedThread(parsed.thread);
+      setSelectedCheckpoint(parsed.step);
+      setTab(parsed.view);
+    };
+    window.addEventListener("popstate", onPop);
+    return () => window.removeEventListener("popstate", onPop);
+  }, []);
+
+  useEffect(() => {
+    if (!urlReady.current) return;
+    syncUrl(urlState);
+  }, [urlState, syncUrl]);
+
+  useEffect(() => {
+    if (threadsLoading || urlReady.current) return;
+    const parsed = parseReplayUrl();
+    if (parsed.thread && threads.some((t) => t.thread_id === parsed.thread)) {
+      setSelectedThread(parsed.thread);
+      setSelectedCheckpoint(parsed.step);
+      setTab(parsed.view);
+    }
+    urlReady.current = true;
+    replaceReplayUrl({
+      thread: parsed.thread,
+      step: parsed.step,
+      view: parsed.view,
+    });
+  }, [threadsLoading, threads]);
+
+  useEffect(() => {
+    if (stepsLoading || !selectedThread) return;
+    if (selectedCheckpoint && steps.some((s) => s.checkpoint_id === selectedCheckpoint)) {
+      return;
+    }
+    const parsed = parseReplayUrl();
+    if (
+      parsed.step &&
+      parsed.thread === selectedThread &&
+      steps.some((s) => s.checkpoint_id === parsed.step)
+    ) {
+      setSelectedCheckpoint(parsed.step);
+      return;
+    }
+    if (autoSelectLast && steps.length > 0) {
+      setSelectedCheckpoint(steps[steps.length - 1].checkpoint_id);
+      setAutoSelectLast(false);
+      return;
+    }
+    if (!selectedCheckpoint && steps.length > 0) {
+      setSelectedCheckpoint(steps[steps.length - 1].checkpoint_id);
+    }
+  }, [autoSelectLast, steps, stepsLoading, selectedThread, selectedCheckpoint]);
+
+  const prevCheckpoint = prevStep?.checkpoint_id ?? null;
 
   const { diff, loading: diffLoading } = useDiff(
     selectedThread,
@@ -82,23 +195,56 @@ export default function App() {
     selectedCheckpoint,
   );
 
-  const refreshAll = useCallback(() => {
+  const refreshAll = useCallback(async () => {
     refreshThreads();
     refreshAllForks();
     refreshSteps();
   }, [refreshThreads, refreshAllForks, refreshSteps]);
 
-  const showStatus = useCallback((msg: string, warn = false) => {
-    setStatusMsg(msg);
-    setStatusWarn(warn);
+  const threadStepCount = useCallback(async (threadId: string) => {
+    const list = await api.listThreads();
+    return list.find((t) => t.thread_id === threadId)?.checkpoint_count;
   }, []);
 
-  const handleSelectThread = useCallback((tid: string) => {
-    setSelectedThread(tid);
-    setSelectedCheckpoint(null);
-    setStatusMsg(null);
-    setStatusWarn(false);
+  const showStatus = useCallback((msg: string) => {
+    setStatusMsg(msg);
   }, []);
+
+  const handleSelectThread = useCallback(
+    (tid: string) => {
+      navigate(tid, null, tab, true);
+    },
+    [navigate, tab],
+  );
+
+  const handleSelectBranch = useCallback(
+    (targetThreadId: string) => {
+      navigate(targetThreadId, null, tab, true);
+    },
+    [navigate, tab],
+  );
+
+  const handleSelectStep = useCallback(
+    (checkpointId: string) => {
+      if (!selectedThread) return;
+      setSelectedCheckpoint(checkpointId);
+      if (panel.viewMode === "graph") {
+        panel.setViewMode("split");
+      }
+      syncUrl({ thread: selectedThread, step: checkpointId, view: tab }, true);
+    },
+    [selectedThread, tab, syncUrl, panel],
+  );
+
+  const handleTab = useCallback(
+    (next: ViewTab) => {
+      setTab(next);
+      if (selectedThread) {
+        syncUrl({ thread: selectedThread, step: selectedCheckpoint, view: next });
+      }
+    },
+    [selectedThread, selectedCheckpoint, syncUrl],
+  );
 
   const handleRename = useCallback(
     async (threadId: string, displayName: string) => {
@@ -113,34 +259,80 @@ export default function App() {
     setSelectedThread(tid);
     setSelectedCheckpoint(null);
     setAutoSelectLast(true);
+    setTab("state");
   }, []);
 
+  const openForkModal = useCallback(
+    (instruction: unknown = "", checkpointId?: string) => {
+      const text = typeof instruction === "string" ? instruction : "";
+      const cp = checkpointId ?? selectedCheckpoint;
+      if (!cp) {
+        showStatus("Select a step on the graph or timeline to fork");
+        return;
+      }
+      setSelectedCheckpoint(cp);
+      if (panel.viewMode === "graph") {
+        panel.setViewMode("split");
+      }
+      setForkTargetCheckpoint(cp);
+      setForkPrefillInstruction(text);
+      setForkModalOpen(true);
+    },
+    [selectedCheckpoint, showStatus, panel],
+  );
+
+  const forkStep = useMemo(() => {
+    const cp = forkTargetCheckpoint ?? selectedCheckpoint;
+    return cp ? steps.find((s) => s.checkpoint_id === cp) ?? null : null;
+  }, [steps, forkTargetCheckpoint, selectedCheckpoint]);
+
+  const forkStepIndex = useMemo(
+    () => (forkStep ? steps.findIndex((s) => s.checkpoint_id === forkStep.checkpoint_id) : -1),
+    [steps, forkStep],
+  );
+
+  const selectedStepNumber = useMemo(() => {
+    if (!selectedStep || selectedStepIndex < 0) return null;
+    return displayStepNumber(
+      selectedStep,
+      selectedStepIndex,
+      selectedThreadMeta?.is_fork ?? false,
+    );
+  }, [selectedStep, selectedStepIndex, selectedThreadMeta?.is_fork]);
+
   const handleForkSubmit = useCallback(
-    async (opts: { instruction: string; displayName: string; run: boolean }) => {
-      if (!selectedThread || !selectedCheckpoint) return;
+    async (opts: {
+      instruction: string;
+      displayName: string;
+      run: boolean;
+    }) => {
+      if (!selectedThread) return;
+      const cpId = forkTargetCheckpoint ?? selectedCheckpoint;
+      if (!cpId) return;
+      const stepLabel = forkStep
+        ? displayStepNumber(forkStep, forkStepIndex, false)
+        : forkStepIndex + 1;
       setForking(true);
       setForkModalOpen(false);
+      setForkTargetCheckpoint(null);
       try {
         const res = await api.createFork(selectedThread, {
-          checkpointId: selectedCheckpoint,
+          checkpointId: cpId,
           displayName: opts.displayName.trim() || undefined,
           instruction: opts.instruction.trim() || undefined,
           run: opts.run && capabilities.run_enabled,
         });
-        refreshAll();
+        await refreshAll();
         navigateToThread(res.thread_id);
-        if (opts.run && res.run?.status === "no_op") {
+        syncUrl({ thread: res.thread_id, step: null, view: "state" }, true);
+        if (opts.run && res.run) {
           showStatus(
-            res.run.message ||
-              "Run did nothing — add an instruction, or fork from an earlier step.",
-            true,
-          );
-        } else if (opts.run) {
-          showStatus(
-            `Done — Forks → "${res.display_name || res.thread_id}" → last step (${res.run?.checkpoints_after ?? "?"} steps)`,
+            res.run.status === "no_op"
+              ? formatRunStatus(res.run)
+              : `${formatRunStatus(res.run)} → ${res.display_name || res.thread_id}`,
           );
         } else {
-          showStatus(`Fork created → ${res.display_name || res.thread_id}`);
+          showStatus(`Branched from step ${stepLabel}`);
         }
       } catch (e) {
         alert(`Fork failed: ${e}`);
@@ -151,73 +343,36 @@ export default function App() {
     [
       selectedThread,
       selectedCheckpoint,
+      forkTargetCheckpoint,
+      forkStep,
+      forkStepIndex,
       capabilities.run_enabled,
       refreshAll,
       navigateToThread,
       showStatus,
+      syncUrl,
     ],
   );
 
-  const handleForkOnly = useCallback(async () => {
-    if (!selectedThread || !selectedCheckpoint) return;
-    setForking(true);
-    try {
-      const res = await api.createFork(selectedThread, {
-        checkpointId: selectedCheckpoint,
-      });
-      refreshAll();
-      navigateToThread(res.thread_id);
-      showStatus(`Fork created → ${res.thread_id}`);
-    } catch (e) {
-      alert(`Fork failed: ${e}`);
-    } finally {
-      setForking(false);
-    }
-  }, [selectedThread, selectedCheckpoint, refreshAll, navigateToThread]);
-
-  const handleRunClick = useCallback(() => {
-    if (needsInstructionToRun) {
-      setRunModalOpen(true);
-      return;
-    }
-    void (async () => {
-      if (!selectedThread) return;
-      setRunning(true);
-      try {
-        const res = await api.runThread(selectedThread);
-        refreshAll();
-        if (res.status === "no_op") {
-          setRunModalOpen(true);
-          showStatus(res.message || "Run did nothing — add an instruction.", true);
-        } else {
-          setAutoSelectLast(true);
-          showStatus(
-            `Run completed (${res.checkpoints_before} → ${res.checkpoints_after} steps)`,
-          );
-        }
-      } catch (e) {
-        alert(`Run failed: ${e}`);
-      } finally {
-        setRunning(false);
-      }
-    })();
-  }, [needsInstructionToRun, selectedThread, refreshAll, showStatus]);
-
-  const handleRunWithInstruction = useCallback(
-    async (instruction: string) => {
+  const executeRun = useCallback(
+    async (instruction?: string) => {
       if (!selectedThread) return;
       setRunning(true);
       setRunModalOpen(false);
       try {
-        const res = await api.runThread(selectedThread, { instruction });
-        refreshAll();
+        const opts = instruction?.trim()
+          ? { instruction: instruction.trim() }
+          : undefined;
+        const res = await api.runThread(selectedThread, opts);
+        await refreshAll();
+
         if (res.status === "no_op") {
-          showStatus(res.message || "Still no new steps.", true);
+          setRunModalOpen(true);
+          showStatus(formatRunStatus(res));
         } else {
-          setAutoSelectLast(true);
-          showStatus(
-            `Run completed (${res.checkpoints_before} → ${res.checkpoints_after} steps)`,
-          );
+          navigateToThread(res.thread_id);
+          syncUrl({ thread: res.thread_id, step: null, view: "state" }, true);
+          showStatus(formatRunStatus(res));
         }
       } catch (e) {
         alert(`Run failed: ${e}`);
@@ -225,50 +380,77 @@ export default function App() {
         setRunning(false);
       }
     },
-    [selectedThread, refreshAll, showStatus],
+    [selectedThread, refreshAll, showStatus, navigateToThread, syncUrl],
   );
 
-  return (
-    <div className="h-screen flex flex-col">
-      <header className="flex items-center justify-between px-5 py-3 border-b border-zinc-800 bg-zinc-950/80 backdrop-blur shrink-0">
-        <div className="flex items-center gap-3 min-w-0">
-          <h1 className="text-base font-semibold tracking-tight shrink-0">agent-replay</h1>
-          {selectedThreadMeta && (
-            <span className="text-xs text-zinc-500 truncate">
-              {threadLabel(selectedThreadMeta)}
-              {forkMetaForSelected && (
-                <span className="text-amber-500/80 ml-1">
-                  ← forked from {forkMetaForSelected.source_display_name || forkMetaForSelected.source_thread_id}
-                </span>
-              )}
-            </span>
-          )}
-        </div>
-        <button
-          type="button"
-          onClick={refreshAll}
-          className="text-xs text-zinc-400 hover:text-zinc-200 transition-colors px-2 py-1 rounded hover:bg-zinc-800 shrink-0"
-        >
-          Refresh
-        </button>
-      </header>
+  const handleRunClick = useCallback(() => {
+    if (needsInstructionToRun) {
+      setRunModalOpen(true);
+      return;
+    }
+    void executeRun();
+  }, [needsInstructionToRun, executeRun]);
 
+  const handleRunWithInstruction = useCallback(
+    async (instruction: string) => {
+      await executeRun(instruction);
+    },
+    [executeRun],
+  );
+
+  const busy = forking || running;
+
+  const handleRunSubmit = useCallback(
+    (instruction: string) => {
+      if (!selectedThread) return;
+      if (!capabilities.run_enabled) {
+        showStatus("Run requires: agent-replay dev --graph your_module:build_graph");
+        return;
+      }
+      if (needsInstructionToRun && !instruction.trim()) {
+        setRunModalOpen(true);
+        return;
+      }
+      if (instruction.trim()) {
+        void handleRunWithInstruction(instruction.trim());
+      } else {
+        handleRunClick();
+      }
+    },
+    [
+      selectedThread,
+      capabilities.run_enabled,
+      needsInstructionToRun,
+      handleRunWithInstruction,
+      handleRunClick,
+      showStatus,
+    ],
+  );
+
+  const jumpToLatestStep = useCallback(() => {
+    if (steps.length > 0) {
+      handleSelectStep(steps[steps.length - 1].checkpoint_id);
+    }
+  }, [steps, handleSelectStep]);
+
+  const copyUrl = () => {
+    const params = new URLSearchParams();
+    if (selectedThread) params.set("thread", selectedThread);
+    if (selectedCheckpoint) params.set("step", selectedCheckpoint);
+    void navigator.clipboard.writeText(`${window.location.origin}${window.location.pathname}?${params}`);
+    showStatus("Link copied");
+  };
+
+  return (
+    <div className="h-screen flex flex-col bg-[var(--bg-base)]">
       {statusMsg && (
-        <div
-          className={`px-5 py-2 text-xs flex justify-between border-b ${
-            statusWarn
-              ? "bg-amber-950/40 border-amber-900/50 text-amber-200"
-              : "bg-emerald-950/40 border-emerald-900/50 text-emerald-300"
-          }`}
-        >
-          <span>{statusMsg}</span>
+        <div className="shrink-0 px-4 py-2 text-[12px] flex justify-between items-center border-b border-[var(--border)] bg-[var(--bg-elevated)]">
+          <span className="text-[var(--text-secondary)]">{statusMsg}</span>
           <button
             type="button"
-            className={statusWarn ? "text-amber-500 hover:text-amber-300" : "text-emerald-500 hover:text-emerald-300"}
-            onClick={() => {
-              setStatusMsg(null);
-              setStatusWarn(false);
-            }}
+            onClick={() => setStatusMsg(null)}
+            className="text-[var(--text-faint)] hover:text-[var(--text-secondary)]"
+            aria-label="Dismiss"
           >
             ×
           </button>
@@ -276,173 +458,183 @@ export default function App() {
       )}
 
       <div className="flex flex-1 min-h-0">
-        <aside className="w-64 shrink-0 border-r border-zinc-800 overflow-y-auto p-2 flex flex-col gap-4">
-          <section>
-            <h2 className="text-[10px] font-semibold text-zinc-500 uppercase tracking-widest px-3 py-1">
-              Runs
-            </h2>
-            <p className="text-[10px] text-zinc-600 px-3 mb-1">Original executions</p>
-            {threadsLoading ? (
-              <p className="text-zinc-600 text-xs px-3 animate-pulse">Loading…</p>
-            ) : rootThreads.length === 0 ? (
-              <p className="text-zinc-600 text-xs px-3">No runs yet.</p>
-            ) : (
-              <div className="space-y-0.5">
-                {rootThreads.map((t) => (
-                  <ThreadRow
-                    key={t.thread_id}
-                    thread={t}
-                    selected={t.thread_id === selectedThread}
-                    onSelect={() => handleSelectThread(t.thread_id)}
-                    onRename={(name) => handleRename(t.thread_id, name)}
+        <Sidebar
+          threads={threads}
+          forks={allForks}
+          selectedThreadId={selectedThread}
+          loading={threadsLoading || forksLoading}
+          onSelect={handleSelectThread}
+          onRename={handleRename}
+        />
+
+        <div className="flex-1 flex flex-col min-w-0">
+          <header className="shrink-0 border-b border-[var(--border)] bg-[var(--bg-elevated)]">
+            <div className="flex items-center gap-4 px-4 py-2.5 min-h-[48px]">
+              <p className="text-[14px] font-medium text-[var(--text-primary)] truncate min-w-[120px] max-w-[200px]">
+                {selectedThreadMeta
+                  ? selectedThreadMeta.display_name || selectedThreadMeta.thread_id
+                  : "Select an execution"}
+              </p>
+              {selectedThread && (
+                <ViewModeToggle mode={panel.viewMode} onChange={panel.setViewMode} />
+              )}
+              <div className="flex-1 min-w-0 flex justify-center">
+                {selectedThread && (
+                  <RunBar
+                    runEnabled={capabilities.run_enabled}
+                    busy={busy}
+                    needsInstruction={needsInstructionToRun}
+                    canFork={Boolean(selectedCheckpoint)}
+                    forkStepLabel={
+                      selectedStepNumber != null ? `step ${selectedStepNumber}` : undefined
+                    }
+                    onRun={handleRunSubmit}
+                    onFork={openForkModal}
                   />
-                ))}
+                )}
               </div>
-            )}
-          </section>
-
-          <section>
-            <h2 className="text-[10px] font-semibold text-amber-600/80 uppercase tracking-widest px-3 py-1">
-              Forks
-            </h2>
-            <p className="text-[10px] text-zinc-600 px-3 mb-1">Separate branches</p>
-            {forksLoading ? (
-              <p className="text-zinc-600 text-xs px-3 animate-pulse">Loading…</p>
-            ) : forkThreads.length === 0 ? (
-              <p className="text-zinc-600 text-xs px-3">No forks yet.</p>
-            ) : (
-              <div className="space-y-0.5">
-                {forkThreads.map((t) => {
-                  const meta = allForks.find((f) => f.target_thread_id === t.thread_id);
-                  const src = meta?.source_display_name || meta?.source_thread_id || "?";
-                  return (
-                    <ThreadRow
-                      key={t.thread_id}
-                      thread={t}
-                      selected={t.thread_id === selectedThread}
-                      badge="fork"
-                      subtitle={`from ${src}`}
-                      onSelect={() => handleSelectThread(t.thread_id)}
-                      onRename={(name) => handleRename(t.thread_id, name)}
-                    />
-                  );
-                })}
-              </div>
-            )}
-          </section>
-        </aside>
-
-        <aside className="w-52 shrink-0 border-r border-zinc-800 overflow-y-auto p-2">
-          <h2 className="text-[10px] font-semibold text-zinc-500 uppercase tracking-widest px-3 py-2">
-            Steps
-          </h2>
-          {stepsLoading ? (
-            <p className="text-zinc-600 text-xs px-3 animate-pulse">Loading…</p>
-          ) : selectedThread ? (
-            <>
-              {selectedThreadMeta?.is_fork && steps.length === 1 && (
-                <p className="text-[10px] text-amber-500/90 px-3 mb-2 leading-relaxed">
-                  Copied snapshot only — agent already finished here. Click{" "}
-                  <strong className="font-medium">Run</strong> or{" "}
-                  <strong className="font-medium">Fork with instruction</strong> and type what to do
-                  next (e.g. &quot;only Tokyo&quot;). Or fork from an earlier step on the parent run.
-                </p>
-              )}
-              {steps.length > 1 && (
-                <p className="text-[10px] text-emerald-500/80 px-3 mb-2">
-                  Result is usually the last step ↓
-                </p>
-              )}
-              <Timeline
-                steps={steps}
-                selectedId={selectedCheckpoint}
-                onSelect={setSelectedCheckpoint}
-              />
-            </>
-          ) : (
-            <p className="text-zinc-600 text-xs px-3">Select a run or fork.</p>
-          )}
-        </aside>
-
-        <main className="flex-1 overflow-y-auto p-5">
-          {selectedCheckpoint ? (
-            <>
-              <div className="flex items-center justify-between mb-4 gap-2 flex-wrap">
-                <div className="flex gap-1">
-                  {(["state", "diff"] as Tab[]).map((t) => (
-                    <button
-                      key={t}
-                      type="button"
-                      onClick={() => setTab(t)}
-                      className={`px-3 py-1.5 rounded-lg text-xs font-medium transition-colors
-                        ${tab === t ? "bg-zinc-800 text-zinc-100" : "text-zinc-500 hover:text-zinc-300 hover:bg-zinc-800/50"}`}
-                    >
-                      {t === "state" ? "State" : "Diff"}
-                    </button>
-                  ))}
-                </div>
-                <div className="flex gap-2 flex-wrap">
-                  {capabilities.run_enabled && (
-                    <>
-                      <button
-                        type="button"
-                        onClick={handleRunClick}
-                        disabled={running}
-                        className="px-3 py-1.5 rounded-lg text-xs font-medium bg-emerald-600 hover:bg-emerald-500 disabled:opacity-50 text-white"
-                      >
-                        {running ? "Running…" : needsInstructionToRun ? "Run with instruction" : "Run"}
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => setForkModalOpen(true)}
-                        disabled={forking || running}
-                        className="px-3 py-1.5 rounded-lg text-xs font-medium bg-indigo-600 hover:bg-indigo-500 disabled:opacity-50 text-white"
-                      >
-                        Fork with instruction
-                      </button>
-                    </>
-                  )}
+              <div className="flex items-center gap-2 shrink-0">
+                {selectedThread && steps.length > 0 && (
                   <button
                     type="button"
-                    onClick={handleForkOnly}
-                    disabled={forking}
-                    className="px-3 py-1.5 rounded-lg text-xs font-medium bg-amber-600 hover:bg-amber-500 disabled:opacity-50 text-white"
+                    onClick={() => panel.setTimelineOpen(!panel.timelineOpen)}
+                    className="btn-ghost text-[13px]"
                   >
-                    {forking ? "Forking…" : "Fork only"}
+                    {panel.timelineOpen ? "Hide timeline" : "Timeline"}
                   </button>
-                </div>
+                )}
+                <button type="button" onClick={copyUrl} className="btn-ghost text-[13px]">
+                  Copy link
+                </button>
+                <button
+                  type="button"
+                  onClick={() => void refreshAll()}
+                  className="btn-ghost text-[13px]"
+                >
+                  Refresh
+                </button>
               </div>
-
-              {tab === "state" ? (
-                <StepDetail state={state} loading={stateLoading} />
-              ) : prevCheckpoint ? (
-                <StateDiff diff={diff} loading={diffLoading} />
-              ) : (
-                <p className="text-zinc-500 text-sm">First step — no previous step to diff.</p>
-              )}
-            </>
-          ) : selectedThread ? (
-            <div className="flex items-center justify-center h-full text-zinc-600 text-sm">
-              Select a step from the timeline.
             </div>
-          ) : (
-            <GuidePanel runEnabled={capabilities.run_enabled} />
-          )}
-        </main>
+            {selectedThread && !capabilities.run_enabled && (
+              <p className="px-4 pb-2 text-[12px] text-[var(--text-faint)]">
+                Run disabled — start with{" "}
+                <code className="font-mono text-[var(--text-muted)]">
+                  agent-replay dev --graph module:build_graph
+                </code>
+              </p>
+            )}
+          </header>
+
+          <div className="flex flex-1 min-h-0">
+            <div className="flex-1 flex flex-col min-w-0 min-h-0">
+              {!selectedThread ? (
+                <GuidePanel runEnabled={capabilities.run_enabled} />
+              ) : (
+                <>
+                  <div className="flex flex-1 min-h-0 min-w-0">
+                    {panel.graphOpen && (
+                      <div
+                        className={`flex flex-col min-h-0 min-w-0 ${
+                          panel.inspectorOpen ? "flex-1" : "flex-1 w-full"
+                        }`}
+                      >
+                        {stepsLoading ? (
+                          <div className="flex-1 flex items-center justify-center text-[15px] text-[var(--text-muted)]">
+                            Loading execution…
+                          </div>
+                        ) : (
+                          <ExecutionGraph
+                            steps={steps}
+                            selectedId={selectedCheckpoint}
+                            forkCountsByCheckpoint={forkCountsByCheckpoint}
+                            isForkThread={selectedThreadMeta?.is_fork ?? false}
+                            onSelect={handleSelectStep}
+                          />
+                        )}
+                      </div>
+                    )}
+
+                    {panel.inspectorOpen && selectedThread && (
+                      <ResizableInspector
+                        width={panel.inspectorWidth}
+                        fullWidth={panel.viewMode === "inspector"}
+                        onResize={panel.setInspectorWidth}
+                        onClose={() => panel.setViewMode("graph")}
+                      >
+                        {selectedStep && selectedCheckpoint ? (
+                          <InspectorPanel
+                            step={selectedStep}
+                            stepIndex={selectedStepIndex}
+                            totalSteps={steps.length}
+                            prevStep={prevStep}
+                            state={state}
+                            stateLoading={stateLoading}
+                            diff={diff}
+                            diffLoading={diffLoading}
+                            tab={tab}
+                            busy={busy}
+                            onTab={handleTab}
+                            onFork={() => openForkModal("", selectedCheckpoint ?? undefined)}
+                            forksFromThread={forksFromThread}
+                            onSelectBranch={handleSelectBranch}
+                            isForkThread={selectedThreadMeta?.is_fork ?? false}
+                          />
+                        ) : (
+                          <InspectorEmpty
+                            hasSteps={steps.length > 0}
+                            onSelectLastStep={jumpToLatestStep}
+                          />
+                        )}
+                      </ResizableInspector>
+                    )}
+                  </div>
+
+                  {steps.length > 0 && (
+                    <TimelineDock
+                      open={panel.timelineOpen}
+                      height={panel.timelineHeight}
+                      onResize={panel.setTimelineHeight}
+                      onOpenChange={panel.setTimelineOpen}
+                    >
+                      <ReplayTimeline
+                        steps={steps}
+                        selectedId={selectedCheckpoint}
+                        isForkThread={selectedThreadMeta?.is_fork ?? false}
+                        onSelect={handleSelectStep}
+                      />
+                    </TimelineDock>
+                  )}
+                </>
+              )}
+            </div>
+          </div>
+        </div>
       </div>
 
       <ForkModal
         open={forkModalOpen}
-        busy={forking || running}
-        onClose={() => setForkModalOpen(false)}
+        busy={forking}
+        step={forkStep ?? selectedStep}
+        stepIndex={forkStepIndex >= 0 ? forkStepIndex : selectedStepIndex >= 0 ? selectedStepIndex : 0}
+        state={state}
+        initialInstruction={forkPrefillInstruction}
+        isForkThread={threads.find((t) => t.thread_id === selectedThread)?.is_fork ?? false}
+        runEnabled={capabilities.run_enabled}
+        onClose={() => {
+          setForkModalOpen(false);
+          setForkTargetCheckpoint(null);
+        }}
         onSubmit={handleForkSubmit}
       />
+
       <RunModal
         open={runModalOpen}
         busy={running}
         onClose={() => setRunModalOpen(false)}
         onSubmit={handleRunWithInstruction}
       />
+
+      <LoadingOverlay show={busy} />
     </div>
   );
 }

@@ -1,1 +1,232 @@
 @import "tailwindcss";
+@import "@xyflow/react/dist/style.css";
+
+html,
+body,
+#root {
+  height: 100%;
+}
+
+body {
+  font-family: "Inter", system-ui, -apple-system, sans-serif;
+  font-size: 14px;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+  background: var(--bg-base);
+  color: var(--text-primary);
+  font-feature-settings: "cv02", "cv03", "cv04", "cv11";
+}
+
+@theme {
+  --font-sans: "Inter", system-ui, sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, monospace;
+
+  --bg-base: #09090b;
+  --bg-elevated: #0f0f11;
+  --bg-surface: #141416;
+  --bg-hover: #1a1a1e;
+  --bg-code: #0c0c0e;
+  --border: rgba(255, 255, 255, 0.08);
+  --border-strong: rgba(255, 255, 255, 0.14);
+  --text-primary: #fafafa;
+  --text-secondary: #a1a1aa;
+  --text-muted: #71717a;
+  --text-faint: #52525b;
+  --accent: #fafafa;
+  --accent-muted: #d4d4d8;
+  --success: #4ade80;
+  --success-dim: rgba(74, 222, 128, 0.12);
+  --warning: #fbbf24;
+  --warning-dim: rgba(251, 191, 36, 0.12);
+  --danger: #f87171;
+  --danger-dim: rgba(248, 113, 113, 0.12);
+  --fork: #a78bfa;
+  --fork-dim: rgba(167, 139, 250, 0.12);
+  --running: #60a5fa;
+  --running-dim: rgba(96, 165, 250, 0.12);
+}
+
+@layer components {
+  .btn-ghost {
+    @apply inline-flex items-center justify-center gap-1.5 px-3.5 py-2 text-[14px] font-medium rounded-md transition-colors disabled:opacity-40 disabled:pointer-events-none;
+    color: var(--text-secondary);
+  }
+  .btn-ghost:hover:not(:disabled) {
+    color: var(--text-primary);
+    background: var(--bg-hover);
+  }
+
+  .btn-primary {
+    @apply inline-flex items-center justify-center gap-1.5 px-4 py-2 text-[14px] font-medium rounded-md transition-colors disabled:opacity-40 disabled:pointer-events-none;
+    color: #09090b;
+    background: #fafafa;
+  }
+  .btn-primary:hover:not(:disabled) {
+    background: #e4e4e7;
+  }
+
+  .btn-fork {
+    @apply inline-flex items-center justify-center gap-1.5 px-4 py-2 text-[14px] font-semibold rounded-md transition-colors disabled:opacity-40 disabled:pointer-events-none;
+    color: var(--fork);
+    background: var(--fork-dim);
+    border: 1px solid rgba(167, 139, 250, 0.45);
+    box-shadow: 0 0 0 1px rgba(167, 139, 250, 0.15);
+  }
+  .btn-fork:hover:not(:disabled) {
+    background: rgba(167, 139, 250, 0.22);
+    border-color: rgba(167, 139, 250, 0.6);
+  }
+
+  .btn-danger {
+    @apply inline-flex items-center justify-center gap-1.5 px-3 py-1.5 text-[13px] font-medium rounded-md transition-colors disabled:opacity-40 disabled:pointer-events-none;
+    color: var(--danger);
+    background: var(--danger-dim);
+    border: 1px solid rgba(248, 113, 113, 0.2);
+  }
+
+  .input {
+    @apply w-full text-[14px] rounded-md px-3 py-2.5 transition-colors;
+    color: var(--text-primary);
+    background: var(--bg-base);
+    border: 1px solid var(--border);
+  }
+  .input:focus {
+    outline: none;
+    border-color: var(--border-strong);
+  }
+
+  .section-label {
+    @apply text-[12px] font-medium uppercase tracking-wider px-3 py-2.5;
+    color: var(--text-faint);
+  }
+
+  .row-active {
+    background: var(--bg-hover);
+  }
+  .row-active::before {
+    content: "";
+    position: absolute;
+    left: 0;
+    top: 4px;
+    bottom: 4px;
+    width: 2px;
+    background: var(--text-primary);
+    border-radius: 0 1px 1px 0;
+  }
+
+  .inspector-section {
+    @apply border-b px-4 py-3;
+    border-color: var(--border);
+  }
+
+  .code-block {
+    @apply rounded-md border p-3 text-[13px] font-mono leading-relaxed overflow-x-auto;
+    border-color: var(--border);
+    background: var(--bg-code);
+    color: var(--text-secondary);
+  }
+
+  .diff-line {
+    @apply flex items-start gap-2 px-3 py-0.5 font-mono text-[12px] leading-6;
+  }
+  .diff-line--add {
+    background: var(--success-dim);
+  }
+  .diff-line--remove {
+    background: var(--danger-dim);
+  }
+  .diff-line--ctx {
+    color: var(--text-faint);
+  }
+
+  .status-dot {
+    @apply w-1.5 h-1.5 rounded-full shrink-0;
+  }
+  .status-dot--success {
+    background: var(--success);
+  }
+  .status-dot--failed {
+    background: var(--danger);
+  }
+  .status-dot--running {
+    background: var(--running);
+    box-shadow: 0 0 0 2px var(--running-dim);
+  }
+
+  .graph-node {
+    @apply rounded-lg border px-3.5 py-2.5 min-w-[160px] cursor-pointer transition-all;
+    border-color: var(--border);
+    background: var(--bg-elevated);
+    box-shadow: 0 1px 2px rgba(0, 0, 0, 0.4);
+  }
+  .graph-node:hover {
+    border-color: var(--border-strong);
+    background: var(--bg-surface);
+  }
+  .graph-node--selected {
+    border-color: var(--text-primary);
+    box-shadow: 0 0 0 1px var(--text-primary);
+  }
+  .graph-node--failed {
+    border-color: rgba(248, 113, 113, 0.5);
+    background: var(--danger-dim);
+  }
+
+  .react-flow__background {
+    background: var(--bg-base) !important;
+  }
+  .react-flow__controls {
+    @apply rounded-lg overflow-hidden border;
+    border-color: var(--border) !important;
+    box-shadow: none !important;
+  }
+  .react-flow__controls-button {
+    background: var(--bg-elevated) !important;
+    border-color: var(--border) !important;
+    fill: var(--text-muted) !important;
+  }
+  .react-flow__controls-button:hover {
+    background: var(--bg-hover) !important;
+  }
+  .react-flow__edge-path {
+    stroke: var(--text-faint) !important;
+    stroke-width: 1.5;
+  }
+  .react-flow__edge.selected .react-flow__edge-path {
+    stroke: var(--text-secondary) !important;
+  }
+
+  .timeline-track {
+    @apply relative rounded-full cursor-pointer;
+    background: var(--bg-hover);
+  }
+  .timeline-progress {
+    @apply absolute left-0 top-0 h-full rounded-full pointer-events-none;
+    background: var(--text-muted);
+  }
+  .timeline-thumb {
+    @apply absolute top-1/2 -translate-y-1/2 w-3 h-3 rounded-full border-2 pointer-events-none;
+    background: var(--text-primary);
+    border-color: var(--bg-base);
+    box-shadow: 0 0 0 1px var(--border-strong);
+  }
+
+  .tab {
+    @apply px-3 py-1.5 text-[13px] font-medium rounded-md transition-colors;
+    color: var(--text-muted);
+  }
+  .tab:hover {
+    color: var(--text-secondary);
+  }
+  .tab--active {
+    color: var(--text-primary);
+    background: var(--bg-hover);
+  }
+
+  .kbd {
+    @apply inline-flex items-center px-1 py-0.5 rounded text-[10px] font-mono;
+    color: var(--text-muted);
+    background: var(--bg-hover);
+    border: 1px solid var(--border);
+  }
+}

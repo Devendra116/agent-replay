@@ -5,12 +5,58 @@ interface Props {
   loading: boolean;
 }
 
-function DiffValue({ label, data }: { label: string; data: unknown }) {
+function formatValue(v: unknown): string {
+  if (v === null || v === undefined) return "null";
+  if (typeof v === "string") return `"${v}"`;
+  if (typeof v === "object") {
+    try {
+      const s = JSON.stringify(v, null, 2);
+      return s.length > 200 ? `${s.slice(0, 200)}…` : s;
+    } catch {
+      return String(v);
+    }
+  }
+  return String(v);
+}
+
+function DiffLine({
+  prefix,
+  fieldKey,
+  value,
+  variant,
+}: {
+  prefix: "+" | "−" | " ";
+  fieldKey: string;
+  value?: string;
+  variant: "add" | "remove" | "ctx" | "change-old" | "change-new";
+}) {
+  const lineClass =
+    variant === "add"
+      ? "diff-line--add"
+      : variant === "remove" || variant === "change-old"
+        ? "diff-line--remove"
+        : variant === "change-new"
+          ? "diff-line--add"
+          : "diff-line--ctx";
+
+  const prefixColor =
+    prefix === "+"
+      ? "text-[var(--success)]"
+      : prefix === "−"
+        ? "text-[var(--danger)]"
+        : "text-[var(--text-faint)]";
+
   return (
-    <div className="text-xs font-mono">
-      <span className="text-zinc-500">{label}: </span>
-      <span className="text-zinc-200 break-all">
-        {typeof data === "object" ? JSON.stringify(data, null, 2) : String(data)}
+    <div className={`diff-line ${lineClass}`}>
+      <span className={`w-4 shrink-0 select-none font-semibold ${prefixColor}`}>{prefix}</span>
+      <span className="text-[var(--text-primary)]">
+        <span className="text-[#7dd3fc]">{fieldKey}</span>
+        {value !== undefined && (
+          <>
+            <span className="text-[var(--text-faint)]"> = </span>
+            <span className="text-[#86efac]">{value}</span>
+          </>
+        )}
       </span>
     </div>
   );
@@ -18,12 +64,12 @@ function DiffValue({ label, data }: { label: string; data: unknown }) {
 
 export default function StateDiff({ diff, loading }: Props) {
   if (loading) {
-    return <p className="text-zinc-500 text-sm animate-pulse p-4">Computing diff…</p>;
+    return <p className="text-[13px] text-[var(--text-muted)]">Computing diff…</p>;
   }
   if (!diff) {
     return (
-      <p className="text-zinc-500 text-sm p-4">
-        Select two consecutive steps to see the diff.
+      <p className="text-[13px] text-[var(--text-muted)]">
+        Select two consecutive steps to compare state.
       </p>
     );
   }
@@ -32,60 +78,87 @@ export default function StateDiff({ diff, loading }: Props) {
   const removedKeys = Object.keys(diff.removed);
   const changedKeys = Object.keys(diff.changed);
   const unchangedKeys = diff.unchanged || [];
-
   const empty = !addedKeys.length && !removedKeys.length && !changedKeys.length;
 
+  if (empty) {
+    return <p className="text-[13px] text-[var(--text-muted)]">No state changes at this step.</p>;
+  }
+
   return (
-    <div className="space-y-3">
-      {empty && (
-        <p className="text-zinc-500 text-sm">No changes between these steps.</p>
-      )}
+    <div className="rounded-md border border-[var(--border)] overflow-hidden">
+      <div className="px-3 py-2 border-b border-[var(--border)] bg-[var(--bg-code)] flex items-center justify-between">
+        <span className="text-[11px] font-medium text-[var(--text-secondary)]">State diff</span>
+        <span className="text-[10px] font-mono text-[var(--text-faint)]">
+          <span className="text-[var(--success)]">+{addedKeys.length}</span>
+          {" "}
+          <span className="text-[var(--danger)]">−{removedKeys.length}</span>
+          {" "}
+          <span className="text-[var(--warning)]">~{changedKeys.length}</span>
+        </span>
+      </div>
 
-      {addedKeys.map((k) => (
-        <div key={`a-${k}`} className="rounded-lg bg-emerald-950/40 border border-emerald-800/50 p-3">
-          <div className="flex items-center gap-2 mb-1">
-            <span className="text-[10px] font-bold text-emerald-400 uppercase">+ added</span>
-            <span className="text-sm font-mono text-emerald-300">{k}</span>
-          </div>
-          <DiffValue label="value" data={(diff.added as Record<string, unknown>)[k]} />
-        </div>
-      ))}
+      <div className="divide-y divide-[var(--border)]">
+        {addedKeys.map((k) => (
+          <DiffLine
+            key={`a-${k}`}
+            prefix="+"
+            fieldKey={k}
+            value={formatValue((diff.added as Record<string, unknown>)[k])}
+            variant="add"
+          />
+        ))}
 
-      {removedKeys.map((k) => (
-        <div key={`r-${k}`} className="rounded-lg bg-red-950/40 border border-red-800/50 p-3">
-          <div className="flex items-center gap-2 mb-1">
-            <span className="text-[10px] font-bold text-red-400 uppercase">− removed</span>
-            <span className="text-sm font-mono text-red-300">{k}</span>
-          </div>
-          <DiffValue label="value" data={(diff.removed as Record<string, unknown>)[k]} />
-        </div>
-      ))}
+        {removedKeys.map((k) => (
+          <DiffLine
+            key={`r-${k}`}
+            prefix="−"
+            fieldKey={k}
+            value={formatValue((diff.removed as Record<string, unknown>)[k])}
+            variant="remove"
+          />
+        ))}
 
-      {changedKeys.map((k) => {
-        const change = (diff.changed as Record<string, Record<string, unknown>>)[k];
-        return (
-          <div key={`c-${k}`} className="rounded-lg bg-amber-950/40 border border-amber-800/50 p-3">
-            <div className="flex items-center gap-2 mb-1">
-              <span className="text-[10px] font-bold text-amber-400 uppercase">~ changed</span>
-              <span className="text-sm font-mono text-amber-300">{k}</span>
+        {changedKeys.map((k) => {
+          const change = (diff.changed as Record<string, Record<string, unknown>>)[k];
+          if (change.type === "messages_appended") {
+            return (
+              <div key={`c-${k}`}>
+                <DiffLine prefix=" " fieldKey={k} variant="ctx" />
+                <DiffLine
+                  prefix="+"
+                  fieldKey="messages"
+                  value={`${(change as { count: number }).count} message(s) appended`}
+                  variant="add"
+                />
+              </div>
+            );
+          }
+          return (
+            <div key={`c-${k}`}>
+              <DiffLine prefix=" " fieldKey={k} variant="ctx" />
+              <DiffLine
+                prefix="−"
+                fieldKey={k}
+                value={formatValue(change.old)}
+                variant="change-old"
+              />
+              <DiffLine
+                prefix="+"
+                fieldKey={k}
+                value={formatValue(change.new)}
+                variant="change-new"
+              />
             </div>
-            {change.type === "messages_appended" ? (
-              <div className="text-xs font-mono text-zinc-300">
-                <span className="text-emerald-400">+{(change as any).count} message(s)</span> appended
-              </div>
-            ) : (
-              <div className="space-y-1">
-                <DiffValue label="old" data={change.old} />
-                <DiffValue label="new" data={change.new} />
-              </div>
-            )}
-          </div>
-        );
-      })}
+          );
+        })}
+      </div>
 
       {unchangedKeys.length > 0 && (
-        <div className="text-xs text-zinc-600">
-          Unchanged: {unchangedKeys.join(", ")}
+        <div className="px-3 py-2 border-t border-[var(--border)] bg-[var(--bg-code)]">
+          <p className="text-[11px] text-[var(--text-faint)] font-mono">
+            {unchangedKeys.length} unchanged: {unchangedKeys.slice(0, 6).join(", ")}
+            {unchangedKeys.length > 6 ? "…" : ""}
+          </p>
         </div>
       )}
     </div>

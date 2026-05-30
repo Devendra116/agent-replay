@@ -3,61 +3,74 @@ import type { Step } from "../api/client";
 interface Props {
   steps: Step[];
   selectedId: string | null;
+  forkCountsByCheckpoint: Map<string, number>;
   onSelect: (checkpointId: string) => void;
 }
 
-const SOURCE_COLORS: Record<string, string> = {
-  input: "bg-blue-500",
-  loop: "bg-emerald-500",
-  fork: "bg-amber-500",
-  update: "bg-purple-500",
-};
+function sourceChip(source: string | null): { label: string; className: string } {
+  if (source === "input") return { label: "input", className: "chip--input" };
+  if (source === "loop") return { label: "step", className: "chip--muted" };
+  if (source === "fork") return { label: "fork", className: "chip--fork" };
+  return { label: source ?? "—", className: "chip--muted" };
+}
 
-export default function Timeline({ steps, selectedId, onSelect }: Props) {
+export default function Timeline({ steps, selectedId, forkCountsByCheckpoint, onSelect }: Props) {
   if (!steps.length) {
-    return <p className="text-zinc-500 text-sm p-4">No steps recorded yet.</p>;
+    return <p className="text-[13px] text-[var(--text-faint)] px-4 py-6">No steps yet</p>;
   }
 
   return (
-    <div className="flex flex-col gap-0.5">
-      {steps.map((step, i) => {
+    <ul className="relative py-2 pl-1">
+      <div className="timeline-rail" aria-hidden />
+      {steps.map((step, index) => {
         const active = step.checkpoint_id === selectedId;
-        const dot = SOURCE_COLORS[step.source ?? ""] ?? "bg-zinc-500";
-        return (
-          <button
-            key={step.checkpoint_id}
-            onClick={() => onSelect(step.checkpoint_id)}
-            className={`flex items-center gap-3 px-3 py-2.5 rounded-lg text-left transition-colors
-              ${active ? "bg-zinc-800 ring-1 ring-zinc-600" : "hover:bg-zinc-800/60"}`}
-          >
-            {/* vertical connector + dot */}
-            <div className="flex flex-col items-center w-3 shrink-0">
-              {i > 0 && <div className="w-px h-2 bg-zinc-700" />}
-              <div className={`w-2.5 h-2.5 rounded-full ${dot}`} />
-              {i < steps.length - 1 && <div className="w-px h-2 bg-zinc-700" />}
-            </div>
+        const forks = forkCountsByCheckpoint.get(step.checkpoint_id) ?? 0;
+        const node =
+          step.node_name && step.node_name !== "fork" ? step.node_name : null;
+        const isLast = index === steps.length - 1;
+        const src = sourceChip(step.source);
 
-            <div className="min-w-0 flex-1">
-              <div className="flex items-baseline gap-2 flex-wrap">
-                <span className="text-xs font-mono text-zinc-400">
-                  step {step.step ?? "?"}
+        return (
+          <li key={step.checkpoint_id} className={isLast ? "" : "pb-0.5"}>
+            <div
+              className={`timeline-dot ${active ? "timeline-dot--active" : ""}`}
+              aria-hidden
+            />
+            <button
+              type="button"
+              onClick={() => onSelect(step.checkpoint_id)}
+              className={`w-full text-left pl-7 pr-3 py-2 rounded-lg transition-all ${
+                active
+                  ? "row-selected"
+                  : "text-[var(--text-secondary)] hover:bg-cyan-500/5 hover:text-[var(--text-primary)]"
+              }`}
+            >
+              <div className="flex items-center justify-between gap-2">
+                <span
+                  className={`text-[13px] font-bold tabular-nums ${
+                    active ? "text-cyan-300" : ""
+                  }`}
+                >
+                  {step.step ?? index + 1}
                 </span>
-                {step.node_name && step.node_name !== "fork" && (
-                  <span className="text-xs px-1.5 py-0.5 rounded bg-zinc-700 text-zinc-200">
-                    {step.node_name}
-                  </span>
-                )}
-                <span className="text-xs px-1.5 py-0.5 rounded bg-zinc-800 text-zinc-300">
-                  {step.source ?? "unknown"}
-                </span>
+                <span className={`chip text-[9px] py-0 ${src.className}`}>{src.label}</span>
               </div>
-              <p className="text-[11px] text-zinc-500 truncate font-mono mt-0.5">
-                {step.checkpoint_id.slice(0, 12)}…
-              </p>
-            </div>
-          </button>
+              {(node || forks > 0) && (
+                <div className="flex items-center gap-2 mt-1 flex-wrap">
+                  {node && (
+                    <span className="text-[11px] text-violet-300/70 font-mono truncate">{node}</span>
+                  )}
+                  {forks > 0 && (
+                    <span className="chip chip--fork text-[9px] py-0">
+                      {forks}↗
+                    </span>
+                  )}
+                </div>
+              )}
+            </button>
+          </li>
         );
       })}
-    </div>
+    </ul>
   );
 }

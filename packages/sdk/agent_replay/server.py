@@ -319,7 +319,9 @@ def create_app(
                     "Run after fork requires a graph. "
                     "Use agent-replay dev --graph module:factory.",
                 )
-            input_data = _resolve_run_input(req)
+            input_data = None
+            if req.instruction and req.instruction.strip():
+                input_data = {"messages": [("user", req.instruction.strip())]}
             count_before = _checkpoint_count(new_tid)
             try:
                 result = _graph.invoke(input_data, config)
@@ -354,9 +356,11 @@ def create_app(
 
     @app.post("/api/threads/{thread_id}/run")
     def run_thread(thread_id: str, req: RunRequest | None = None):
-        """Resume graph execution from the thread's latest checkpoint.
+        """Run the graph by forking the thread first, keeping the original immutable.
 
-        Only available when a compiled graph was passed to ``create_app``.
+        Creates a new "run" branch from the latest checkpoint, executes
+        the graph on it, and returns the new thread.  The source thread
+        is never modified.
         """
         if _graph is None:
             raise HTTPException(
@@ -380,27 +384,40 @@ def create_app(
         if row is None:
             raise HTTPException(404, f"No checkpoints found for thread {thread_id}")
 
-        config = {
-            "configurable": {
-                "thread_id": thread_id,
-                "checkpoint_ns": row["checkpoint_ns"],
-                "checkpoint_id": row["checkpoint_id"],
-            }
-        }
+        checkpoint_id = row["checkpoint_id"]
+
+        # Fork from the latest checkpoint → new thread
+        try:
+            fork_config = fork_mgr.fork(
+                source_thread=thread_id,
+                checkpoint_id=checkpoint_id,
+            )
+        except ValueError as exc:
+            raise HTTPException(404, str(exc)) from exc
+
+        new_tid = fork_config["configurable"]["thread_id"]
+
+        # Label the run branch
+        source_label = get_label(conn, thread_id) or thread_id[:10]
+        run_label = f"Run · {source_label}"
+        if req and req.instruction and req.instruction.strip():
+            run_label = f"Run · {req.instruction.strip()[:40]}"
+        set_label(conn, new_tid, run_label)
 
         input_data = _resolve_run_input(req)
-        count_before = _checkpoint_count(thread_id)
+        count_before = _checkpoint_count(new_tid)
         try:
-            result = _graph.invoke(input_data, config)
+            result = _graph.invoke(input_data, fork_config)
         except Exception as exc:
             raise HTTPException(
                 500, f"Graph execution failed: {exc}"
             ) from exc
-        count_after = _checkpoint_count(thread_id)
+        count_after = _checkpoint_count(new_tid)
 
         if count_after <= count_before and not input_data:
             return {
-                "thread_id": thread_id,
+                "thread_id": new_tid,
+                "source_thread_id": thread_id,
                 "status": "no_op",
                 "checkpoints_before": count_before,
                 "checkpoints_after": count_after,
@@ -412,7 +429,8 @@ def create_app(
             }
 
         return {
-            "thread_id": thread_id,
+            "thread_id": new_tid,
+            "source_thread_id": thread_id,
             "status": "completed",
             "checkpoints_before": count_before,
             "checkpoints_after": count_after,
