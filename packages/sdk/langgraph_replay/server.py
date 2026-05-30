@@ -96,7 +96,7 @@ def create_app(
     graph: CompiledStateGraph | None = None,
 ) -> FastAPI:
     """Build and return the FastAPI application."""
-    app = FastAPI(title="langgraph-replay", version="0.2.0")
+    app = FastAPI(title="langgraph-replay", version="0.1.1")
     app.add_middleware(
         CORSMiddleware,
         allow_origins=["*"],

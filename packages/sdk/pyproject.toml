@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "langgraph-replay"
-version = "0.1.0"
+version = "0.1.1"
 description = "Time-travel debugging for LangGraph agents — record, replay, fork, and catch regressions from a single SQLite file."
 readme = "README.md"
 requires-python = ">=3.10"
