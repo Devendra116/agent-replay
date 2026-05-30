@@ -45,6 +45,7 @@ from langchain_core.language_models.chat_models import BaseChatModel
 from langchain_core.messages import AIMessage, BaseMessage
 from langchain_core.outputs import ChatGeneration, ChatResult
 from langgraph.graph import add_messages
+from pydantic import ConfigDict
 from typing_extensions import TypedDict
 
 from agent_replay.schema import get_connection
@@ -114,8 +115,7 @@ class ReplayLLM(BaseChatModel):
     responses: list[dict[str, Any]] = []
     _call_index: int = 0
 
-    class Config:
-        arbitrary_types_allowed = True
+    model_config = ConfigDict(arbitrary_types_allowed=True)
 
     @property
     def _llm_type(self) -> str:
@@ -366,6 +366,7 @@ class ReplayRunner:
         """Build a LangGraph StateGraph wired to the given model and tools."""
         from langgraph.graph import StateGraph
         from langgraph.prebuilt import ToolNode
+
         from agent_replay.checkpointer import ReplayCheckpointer
 
         replay_checkpointer = ReplayCheckpointer(db_path=self.db_path)

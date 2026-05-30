@@ -9,8 +9,6 @@ from __future__ import annotations
 
 from typing import Any
 
-from deepdiff import DeepDiff
-
 
 def _is_message_like(obj: Any) -> bool:
     """Heuristic: does *obj* look like a LangChain BaseMessage?"""

@@ -16,7 +16,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
-from fastapi import FastAPI, HTTPException, Query
+from fastapi import FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
@@ -27,7 +27,7 @@ from pydantic import BaseModel
 
 from agent_replay.diff import StateDiffEngine
 from agent_replay.fork import ForkManager
-from agent_replay.labels import get_all_labels, get_label, set_label
+from agent_replay.labels import get_label, set_label
 from agent_replay.schema import get_connection
 
 _STATIC_DIR = Path(__file__).parent / "static"
@@ -594,8 +594,6 @@ def create_app(
             )
         except ValueError as exc:
             raise HTTPException(404, str(exc)) from exc
-
-        refreshed_threads = list_threads()
 
         return {
             "thread_id": result.new_thread_id,

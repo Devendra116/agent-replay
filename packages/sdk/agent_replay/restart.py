@@ -17,7 +17,7 @@ from __future__ import annotations
 
 import json
 import sqlite3
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from datetime import datetime, timezone
 from typing import Any
 
@@ -25,7 +25,7 @@ from langgraph.checkpoint.base import uuid6
 from langgraph.graph.state import CompiledStateGraph
 
 from agent_replay.fork import ForkManager
-from agent_replay.labels import get_label, set_label
+from agent_replay.labels import get_label
 from agent_replay.schema import get_connection
 
 

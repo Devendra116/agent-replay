@@ -110,8 +110,8 @@ def dev(db: str, port: int, host: str, graph: str | None) -> None:
     default="restart",
     show_default=True,
     help="Replay mode: restart (re-run with current code), "
-    "deterministic (replay with recorded LLM/tool responses), "
-    "regression (current code + recorded responses, detect divergence).",
+    "deterministic (recorded LLM + tool responses), "
+    "regression (live LLM + recorded tool outputs).",
 )
 def replay(
     db: str,
@@ -129,11 +129,11 @@ def replay(
 
       restart      Re-run with current code from a checkpoint (default)
 
-      deterministic  Replay with recorded LLM/tool responses -- verifies
+      deterministic  Replay with recorded LLM/tool responses — verifies
                      identical execution
 
-      regression   Current code + recorded LLM/tool responses -- detects
-                   where code changes cause different behavior
+      regression   Live LLM + recorded tool outputs — detects where
+                   model/prompt changes affect routing
     """
     compiled_graph = _import_graph(graph)
 
@@ -150,7 +150,7 @@ def replay(
             steps = t.get("step_count", "?")
             click.echo(f"  {t['thread_id']}")
             click.echo(f"    name: {name}  |  steps: {steps}")
-        click.echo(f"\nUse --thread <id> to select one.")
+        click.echo("\nUse --thread <id> to select one.")
         return
 
     if list_steps:
@@ -163,7 +163,7 @@ def replay(
         click.echo(f"Steps for {thread_id}:\n")
         for s in steps:
             click.echo(f"  [{s['index']}]  {s['node_name']}  (checkpoint: {s['checkpoint_id'][:12]}…)")
-        click.echo(f"\nUse --from-step <index> to restart from a step.")
+        click.echo("\nUse --from-step <index> to restart from a step.")
         return
 
     # -- deterministic / regression modes ----------------------------------
@@ -199,7 +199,7 @@ def replay(
         click.echo(f"Steps for {thread_id}:\n")
         for s in steps:
             click.echo(f"  [{s['index']}]  {s['node_name']}  (checkpoint: {s['checkpoint_id'][:12]}…)")
-        click.echo(f"\nUse --from-step <index> or --from-last to restart.")
+        click.echo("\nUse --from-step <index> or --from-last to restart.")
         return
 
     from agent_replay.restart import RestartEngine
@@ -222,19 +222,19 @@ def replay(
 
     click.echo()
     if result.status == "completed":
-        click.secho(f"  ✓ Completed", fg="green", bold=True)
+        click.secho("  ✓ Completed", fg="green", bold=True)
         click.echo(f"    New thread: {result.new_thread_id}")
         click.echo(f"    Steps executed: {result.steps_executed}")
         click.echo(f"    Source: {result.source_thread_id} @ step {result.source_step}")
     elif result.status == "failed":
-        click.secho(f"  ✗ Failed", fg="red", bold=True)
+        click.secho("  ✗ Failed", fg="red", bold=True)
         click.echo(f"    Error: {result.error}")
         click.echo(f"    New thread: {result.new_thread_id}")
     elif result.status == "no_op":
-        click.secho(f"  ○ No-op", fg="yellow")
-        click.echo(f"    The agent was already finished at this step.")
-        click.echo(f"    Try --from-step with an earlier step, or use --instruction.")
+        click.secho("  ○ No-op", fg="yellow")
+        click.echo("    The agent was already finished at this step.")
+        click.echo("    Try --from-step with an earlier step, or use --instruction.")
 
-    click.echo(f"\n  View in dashboard:")
+    click.echo("\n  View in dashboard:")
     click.echo(f"    agent-replay dev --db {db} --graph {graph}")
     click.echo(f"    → http://127.0.0.1:8777/?thread={result.new_thread_id}")
